@@ -1,0 +1,6 @@
+Native/**/*.dll filter=lfs diff=lfs merge=lfs -text
+Native/**/*.dylib filter=lfs diff=lfs merge=lfs -text
+Native/**/*.a filter=lfs diff=lfs merge=lfs -text
+Native/**/*.so filter=lfs diff=lfs merge=lfs -text
+Native/**/*.so.* filter=lfs diff=lfs merge=lfs -text
+*.meta !text -filter -merge -diff
