@@ -10,7 +10,7 @@ import shutil
 import struct
 import subprocess
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[4]
 LOCK = json.loads((ROOT / 'Tools/FFmpeg/ffmpeg.lock.json').read_text())
 TARGETS = {'win-x86': ('x86', 0x014c), 'win-x64': ('x86_64', 0x8664), 'win-arm64': ('arm64', 0xaa64)}
 SYSTEM_DLLS = {'advapi32.dll', 'avicap32.dll', 'bcrypt.dll', 'd3d11.dll', 'd3d12.dll', 'dxgi.dll',

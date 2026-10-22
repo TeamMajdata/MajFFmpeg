@@ -12,7 +12,7 @@ import unittest
 from contextlib import ExitStack, redirect_stdout
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[4]
 SPEC = importlib.util.spec_from_file_location('verify_artifacts', ROOT / 'Tools/FFmpeg/verify-artifacts.py')
 VERIFY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VERIFY)

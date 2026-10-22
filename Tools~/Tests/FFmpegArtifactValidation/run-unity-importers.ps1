@@ -2,7 +2,7 @@ param(
     [string] $UnityEditor = 'C:/Program Files/Unity Editors/6000.3.17f1/Editor/Unity.exe'
 )
 $ErrorActionPreference = 'Stop'
-$repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
+$repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../..')).Path
 $work = Join-Path $PSScriptRoot '.work/unity-importers'
 $project = Join-Path $work 'Project'
 $log = Join-Path $work 'unity-editor.log'

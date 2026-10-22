@@ -3,7 +3,7 @@ param(
     [string] $ProjectDirectory = ''
 )
 $ErrorActionPreference = 'Stop'
-$repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
+$repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../..')).Path
 $work = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '.work'))
 if (-not $ProjectDirectory) {
     $ProjectDirectory = Join-Path $work 'camera-builtin/Project-x64-native-video'

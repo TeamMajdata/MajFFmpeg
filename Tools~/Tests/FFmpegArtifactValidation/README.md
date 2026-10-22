@@ -3,7 +3,7 @@
 Run from the repository root with Python 3 (standard library only):
 
 ```powershell
-python -m unittest discover -s Tools/Tests/FFmpegArtifactValidation -v
+python -m unittest discover -s Tools/Tests/Modules/FFmpegArtifactValidation -v
 python Tools/FFmpeg/verify-artifacts.py
 # Audit only selected installed targets; do not load any library:
 python Tools/FFmpeg/verify-artifacts.py --targets win-x64,win-arm64 --skip-host-load
@@ -36,7 +36,7 @@ After installing all three Windows targets, validate their real importers with
 exactly Unity 6000.3.17f1:
 
 ```powershell
-./Tools/Tests/FFmpegArtifactValidation/run-unity-importers.ps1
+./Tools/Tests/Modules/FFmpegArtifactValidation/run-unity-importers.ps1
 ```
 
 This copies only the installed Windows native assets into the ignored `.work`
@@ -50,7 +50,7 @@ ARM64 Player build or execution on an ARM64 device.
 
 Using the installed x64 FFmpeg libraries and rebuilt bridge:
 
-- `dotnet run --project Tools/Tests/FFmpegValidation/FFmpegValidation.csproj --
+- `dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.csproj --
   Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows/x86_64
   "Assets/StreamingAssets/MaiCharts/Original/Zunda Overdance/bg.mp4"`:
   **PASS, 773 assertions**, including real H.264/D3D11VA CPU transport, decode,
@@ -59,7 +59,7 @@ Using the installed x64 FFmpeg libraries and rebuilt bridge:
   Evidence: ignored `.work/managed-native-x64.txt`.
 - `run-unity.ps1 -Platform Windows -Backend Mono -Architecture x64 -Graphics
   d3d11 -RequireHardware -WorkDirectory
-  Tools/Tests/FFmpegArtifactValidation/.work/windows-player` with Unity
+  Tools/Tests/Modules/FFmpegArtifactValidation/.work/windows-player` with Unity
   **6000.3.17f1**: **PASS, 39 assertions, 88 frames**, D3D11 GPU conversion with
   no CPU readback or software fallback, Mono High stripping. Evidence:
   `.work/windows-player/x64-Mono/build.txt`, `d3d11-hardware.txt` and logs.

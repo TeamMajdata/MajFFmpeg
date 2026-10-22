@@ -48,7 +48,7 @@ if (($Platform -eq 'Windows' -and $Architecture -notin @('x64','x86')) -or ($Pla
 if ($Platform -eq 'Android' -and $Architecture -eq 'arm64' -and $Backend -eq 'Mono') { throw 'Android ARM64 requires IL2CPP' }
 if ($Platform -eq 'Linux' -and $Backend -ne 'Mono') { throw 'This Windows-hosted Linux Player validation supports Mono; build Linux IL2CPP on a supported native toolchain separately' }
 if ($Platform -eq 'Linux' -and $Graphics -notin @('glcore','vulkan')) { throw 'Linux Player validation requires -Graphics glcore or vulkan' }
-$repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
+$repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../..')).Path
 $expectedUnityVersion = (Select-String -LiteralPath (Join-Path $repo 'ProjectSettings/ProjectVersion.txt') -Pattern '^m_EditorVersion: (.+)$').Matches[0].Groups[1].Value
 $selectedUnityVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($UnityEditor).ProductVersion
 if ($selectedUnityVersion -notmatch ('^' + [regex]::Escape($expectedUnityVersion) + '(?:_|$)')) {
@@ -325,7 +325,7 @@ if ($Platform -eq 'Android') {
 if ($Platform -eq 'Linux') {
     Get-Content -LiteralPath (Join-Path $result 'build.txt')
     Write-Output "Linux Player built at: $result"
-    Write-Output 'Run playback validation on Linux/WSLg with Tools/Tests/FFmpegValidation/run-linux-player.sh.'
+    Write-Output 'Run playback validation on Linux/WSLg with Tools/Tests/Modules/FFmpegValidation/run-linux-player.sh.'
     return
 }
 $suffix = if ($TestCameraCapture) { '-camera' + $(if ($CaptureUrp) { '-urp' } else { '-builtin' }) + $(if ($CaptureHardware) { '-hardware' } else { '-software' }) } elseif ($RequireNativeDecoder) { '-native-decoder' } elseif ($TestRecovery) { '-recovery' } elseif ($TestDecoderPreference) { '-decoder-preference' } elseif ($HardwareCpuUpload) { '-hardware-cpu' } elseif ($Hardware) { '-hardware' } else { '-software' }

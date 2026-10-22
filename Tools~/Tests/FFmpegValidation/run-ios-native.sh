@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-repo="$(cd "$(dirname "$0")/../../.." && pwd)"
+repo="$(cd "$(dirname "$0")/../../../.." && pwd)"
 target="${1:-ios-simulator-arm64}"
 media="${2:-$repo/Assets/StreamingAssets/MaiCharts/Original/Zunda Overdance/bg.mp4}"
 case "$target" in
@@ -9,7 +9,7 @@ case "$target" in
   ios-simulator-x64) sdk=iphonesimulator; triple=x86_64-apple-ios15.0-simulator; libraries="$repo/Tools/FFmpeg/.build/artifacts/$target";;
   *) echo "Unsupported iOS target: $target" >&2; exit 2;;
 esac
-work="$repo/Tools/Tests/FFmpegValidation/.work/Apple-$target"
+work="$repo/Tools/Tests/Modules/FFmpegValidation/.work/Apple-$target"
 mkdir -p "$work"
 xcrun --sdk "$sdk" clang++ -target "$triple" -isysroot "$(xcrun --sdk "$sdk" --show-sdk-path)" \
     -std=c++17 -fobjc-arc -Wall -Wextra -Werror \
