@@ -26,7 +26,8 @@
     ],
     "autoReferenced": false,
     "defineConstraints": [
-        "UNITY_INCLUDE_TESTS"
+        "UNITY_INCLUDE_TESTS",
+        "MAJDATAPLAY_TESTS"
     ],
     "versionDefines": [],
     "noEngineReferences": false
