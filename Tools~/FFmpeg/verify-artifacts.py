@@ -12,7 +12,7 @@ import struct
 import sysconfig
 
 ROOT = Path(__file__).resolve().parents[2]
-NATIVE = ROOT / 'Assets/Plugins/MajdataPlay/FFmpeg/Native'
+NATIVE = ROOT / 'Native'
 TARGET_IMPORTERS = {
     'win-x86': ('Win', 'x86', None),
     'win-x64': ('Win64', 'x86_64', 'Windows'),
@@ -54,7 +54,7 @@ HOST_TARGET = host_target(platform.system(), platform.machine(), struct.calcsize
 
 def verify_source_lock(manifest):
     """Reject self-consistent manifests for a different FFmpeg revision or ABI."""
-    lock = json.loads((ROOT / 'Tools/FFmpeg/ffmpeg.lock.json').read_text(encoding='utf-8'))
+    lock = json.loads((ROOT / 'Tools~/FFmpeg/ffmpeg.lock.json').read_text(encoding='utf-8'))
     target = manifest['target']
     assert target in TARGET_IMPORTERS, (target, 'unknown FFmpeg target')
     for field in ('repository', 'tag', 'commit', 'abi'):
@@ -148,7 +148,7 @@ def bridge_source_inputs(target):
     if target.startswith(('win-', 'linux-', 'android-')):
         files.update(('VulkanPortable.cpp', 'VulkanPortable.h', 'VulkanVideoDecode.cpp', 'VulkanVideoDecode.h',
                       'VideoConvertSpirv.h', 'Unity/IUnityGraphicsVulkan.h'))
-        header_root = ROOT / 'Tools/FFmpeg/Native'
+        header_root = ROOT / 'Tools~/FFmpeg/Native'
         files.update(path.relative_to(header_root).as_posix()
                      for path in (header_root / 'ThirdParty/Vulkan-Headers/include').rglob('*.h'))
     if target.startswith(('linux-', 'android-')):
@@ -168,7 +168,7 @@ def verify_bridge_sources(manifest, target):
     """Reject stale platform inputs while accepting older raw LF/CRLF provenance hashes."""
     recorded = manifest.get('sourceSha256', {})
     normalized = manifest.get('sourceSha256Lf', {})
-    source_root = ROOT / 'Tools/FFmpeg/Native'
+    source_root = ROOT / 'Tools~/FFmpeg/Native'
     for name in sorted(bridge_source_inputs(target)):
         path = source_root / name
         data = path.read_bytes()
@@ -181,7 +181,7 @@ def verify_bridge_sources(manifest, target):
 
 def binding_version(name):
     """Read the exact public-header library version used by the managed binding snapshot."""
-    lock = json.loads((ROOT / 'Tools/FFmpeg/ffmpeg.lock.json').read_text(encoding='utf-8'))
+    lock = json.loads((ROOT / 'Tools~/FFmpeg/ffmpeg.lock.json').read_text(encoding='utf-8'))
     header_root = ROOT / lock['bindingHeaders'] / ('lib' + name)
     text = '\n'.join(path.read_text(encoding='utf-8') for path in header_root.glob('version*.h'))
     values = [int(re.search(r'^#define LIB' + name.upper() + r'_VERSION_' + suffix + r' +([0-9]+)', text, re.MULTILINE).group(1))
@@ -417,7 +417,7 @@ def verify_source_patches(directory, manifest):
     assert len(set(identities)) == len(identities), (target, 'duplicate source patch')
     for patch in patches:
         assert patch['file'] in PATCH_MARKERS, (target, 'unknown source patch')
-        source_patch = ROOT / 'Tools/FFmpeg' / patch['file']
+        source_patch = ROOT / 'Tools~/FFmpeg' / patch['file']
         assert patch['stagedFile'] == source_patch.name, (target, 'invalid staged source patch path')
         staged_patch = directory / patch['stagedFile']
         assert hashlib.sha256(source_patch.read_bytes()).hexdigest() == patch['sha256'], source_patch
@@ -451,7 +451,7 @@ def verify_qsv_dispatcher(directory, manifest):
     if not any(encoder.endswith('_qsv') for encoder in encoders):
         assert build is None, (target, 'Intel VPL dispatcher recorded without QSV encoders')
         return
-    lock = json.loads((ROOT / 'Tools/FFmpeg/dependencies.lock.json').read_text(encoding='utf-8'))['libvpl']
+    lock = json.loads((ROOT / 'Tools~/FFmpeg/dependencies.lock.json').read_text(encoding='utf-8'))['libvpl']
     assert build is not None and build['source'] == lock, (target, 'Intel VPL dispatcher source identity mismatch')
     assert build['static'] is True and build['pic'] is True and build['archive'] == 'libvpl.a', (target, 'Intel VPL dispatcher must be static PIC')
     assert '--enable-libvpl' in manifest['configure'], (target, 'QSV encoders require --enable-libvpl')
@@ -473,10 +473,10 @@ def verify_software_encoder_provenance(directory, manifest):
     if builds is None:
         return
     target = manifest['target']
-    ffmpeg_lock = json.loads((ROOT / 'Tools/FFmpeg/ffmpeg.lock.json').read_text(encoding='utf-8'))
+    ffmpeg_lock = json.loads((ROOT / 'Tools~/FFmpeg/ffmpeg.lock.json').read_text(encoding='utf-8'))
     for field in ['repository', 'tag', 'commit']:
         assert manifest['source'][field] == ffmpeg_lock[field], (target, 'FFmpeg source identity does not match license pins')
-    lock = json.loads((ROOT / 'Tools/FFmpeg/dependencies.lock.json').read_text(encoding='utf-8'))['softwareEncoders']
+    lock = json.loads((ROOT / 'Tools~/FFmpeg/dependencies.lock.json').read_text(encoding='utf-8'))['softwareEncoders']
     assert set(builds) == set(SOFTWARE_ENCODERS), (target, 'incomplete software encoder build provenance')
     assert manifest.get('license') == 'GPL-3.0-or-later', (target, 'full encoder profile requires GPL-3.0-or-later')
     assert manifest.get('buildDependencies', {}).get('softwareEncoders') == lock, (target, 'software dependency lock mismatch')
@@ -538,7 +538,7 @@ def verify_software_encoder_provenance(directory, manifest):
 def verify_audio_codec_provenance(directory, manifest):
     """Reject incomplete audio profiles, dependency evidence and redistribution notices."""
     target = manifest['target']
-    lock = json.loads((ROOT / 'Tools/FFmpeg/dependencies.lock.json').read_text(encoding='utf-8'))['audioCodecs']
+    lock = json.loads((ROOT / 'Tools~/FFmpeg/dependencies.lock.json').read_text(encoding='utf-8'))['audioCodecs']
     builds = manifest.get('audioCodecBuilds', {})
     assert set(builds) == set(lock), (target, 'incomplete audio codec build provenance')
     assert manifest.get('buildDependencies', {}).get('audioCodecs') == lock, (target, 'audio dependency lock mismatch')
@@ -618,7 +618,7 @@ def main():
     count = 0
     seen = set()
     manifests = list(NATIVE.rglob('build-manifest.json'))
-    simulator_root = Path(os.environ.get('FFMPEG_BUILD_ROOT', str(ROOT / 'Tools/FFmpeg/.build'))) / 'artifacts'
+    simulator_root = Path(os.environ.get('FFMPEG_BUILD_ROOT', str(ROOT / 'Tools~/FFmpeg/.build'))) / 'artifacts'
     if simulator_root.exists():
         manifests += list(simulator_root.rglob('build-manifest.json'))
     for manifest_file in sorted(manifests):

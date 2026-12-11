@@ -3,9 +3,9 @@
 Run from the repository root with Python 3.10 or newer:
 
 ```powershell
-python -B Tools/Tests/Modules/FFmpegBuildValidation/test_windows_arm64.py
-python -B Tools/Tests/Modules/FFmpegBuildValidation/test_audio_codecs.py
-python -B Tools/Tests/Modules/FFmpegBuildValidation/test_qsv.py
+python -B Tools~/Tests/FFmpegBuildValidation/test_windows_arm64.py
+python -B Tools~/Tests/FFmpegBuildValidation/test_audio_codecs.py
+python -B Tools~/Tests/FFmpegBuildValidation/test_qsv.py
 ```
 
 The offline suite imports the production build recipe and uses inert compiler files
@@ -21,19 +21,19 @@ pairs on all 11 targets, rejects silently disabled components, verifies release
 archive extraction boundaries and source tampering/additions, and rejects old
 artifacts without audio dependency evidence. It also keeps Android C++ runtime
 search paths isolated from the NDK's static Bionic libc/libm. Real waveform tests are documented
-in `Tools/Tests/Modules/FFmpegValidation/README.md`.
+in `Tools~/Tests/FFmpegValidation/README.md`.
 
 The QSV suite checks H.264/HEVC/AV1/VP9 encoder selection on Windows x86/x64
 and Linux x64, retention of the Linux VAAPI/DRM child-device backend, disabled
 QSV decoders, static PIC VPL dispatcher configuration and C++ link closure, and
 pinned dispatcher/license provenance. It does not create an Intel GPU session.
 Linux loader and decoder integration checks are described in
-`Tools/Tests/Modules/FFmpegValidation/README.md`.
+`Tools~/Tests/FFmpegValidation/README.md`.
 
 Verify real staged outputs separately with:
 
 ```powershell
-python Tools/FFmpeg/verify-artifacts.py --targets win-x86,win-x64,win-arm64 --skip-host-load
+python Tools~/FFmpeg/verify-artifacts.py --targets win-x86,win-x64,win-arm64 --skip-host-load
 ```
 
 Windows ARM64 decoding, encoding, and Unity Player/GPU behavior require an ARM64
@@ -42,7 +42,7 @@ Windows machine. Build success and offline recipe tests do not substitute for th
 ## Independent PE inspection
 
 ```powershell
-python -B Tools/Tests/Modules/FFmpegBuildValidation/verify_windows_dlls.py --targets win-x86,win-x64,win-arm64
+python -B Tools~/Tests/FFmpegBuildValidation/verify_windows_dlls.py --targets win-x86,win-x64,win-arm64
 ```
 
 This uses `llvm-readobj` (override with `--llvm-readobj`) from the authenticated
@@ -59,9 +59,9 @@ with the selected target driver and the pinned binding headers; no FFmpeg import
 archive or compiler DLL is needed. For example, from the repository root:
 
 ```powershell
-$llvm = 'Tools/FFmpeg/.build/toolchains/llvm-mingw-20260922-ucrt-x86_64/bin'
-& "$llvm/x86_64-w64-mingw32-clang.exe" -std=c11 -Wall -Wextra -Werror -I ThirdParty/FFmpeg.AutoGen/FFmpeg/include Tools/Tests/Modules/FFmpegBuildValidation/NativeLoadSmoke.c -o Tools/FFmpeg/.build/NativeLoadSmoke-x64.exe
-& Tools/FFmpeg/.build/NativeLoadSmoke-x64.exe "$PWD/Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows/x86_64"
+$llvm = 'Tools~/FFmpeg/.build/toolchains/llvm-mingw-20260922-ucrt-x86_64/bin'
+& "$llvm/x86_64-w64-mingw32-clang.exe" -std=c11 -Wall -Wextra -Werror -I ThirdParty~/FFmpeg.AutoGen/FFmpeg/include Tools~/Tests/FFmpegBuildValidation/NativeLoadSmoke.c -o Tools~/FFmpeg/.build/NativeLoadSmoke-x64.exe
+& Tools~/FFmpeg/.build/NativeLoadSmoke-x64.exe "$PWD/Native/Windows/x86_64"
 ```
 
 It checks all seven exact public-header library versions, the libdav1d decoder,

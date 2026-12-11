@@ -22,7 +22,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 CACHE = Path(os.environ.get('FFMPEG_BUILD_ROOT', str(HERE / '.build'))).resolve()
 SOURCE = CACHE / 'source'
-OUTPUT = ROOT / 'Assets/Plugins/MajdataPlay/FFmpeg/Native'
+OUTPUT = ROOT / 'Native'
 LOCK = json.loads((HERE / 'ffmpeg.lock.json').read_text())
 sys.dont_write_bytecode = True
 _dependency_spec = importlib.util.spec_from_file_location('ffmpeg_build_dependencies', HERE / 'build-dependencies.py')
@@ -296,6 +296,8 @@ def verify_source():
     if actual != LOCK['commit']:
         raise RuntimeError(f'FFmpeg source commit mismatch: {actual}; expected {LOCK["commit"]}')
     headers = ROOT / LOCK['bindingHeaders']
+    if not headers.is_dir():
+        raise RuntimeError(f'Binding headers not found at {headers}; run git submodule update --init ThirdParty~/FFmpeg.AutoGen')
     checked = 0
     for file in headers.rglob('*.h'):
         if file.name in ('avconfig.h', 'ffversion.h'):

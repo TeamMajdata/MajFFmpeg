@@ -160,7 +160,7 @@ Vulkan Video 还要求本项目所需的 Vulkan 版本、逐编码 video decode 
 
 普通硬件偏好可依次尝试原生硬件、平台硬件、硬件解码后 CPU 上传和软件解码。`RequireHardwareDecoding=true` 保留严格 GPU 模式，禁止 CPU 上传和软件回退；设置此选项不会让不支持的设备获得新能力。实际状态应读取 `DecoderType`、`DecoderName`、`DecoderDevice`、`TransferMode` 和 `HardwareFallbackReason`。
 
-实现依据为 [后端选择](../../Assets/Plugins/MajdataPlay/FFmpeg/Runtime/Interop/FFmpegVideoPlayer.Hardware.cs)、[解码器](../../Assets/Plugins/MajdataPlay/FFmpeg/Runtime/Decoding/FFmpegVideoDecoder.cs)、[CPU 转换](../../Assets/Plugins/MajdataPlay/FFmpeg/Runtime/Decoding/VideoFrameConverter.cs) 和各原生桥接：[D3D11](Native/D3D11.cpp)、[D3D12](Native/D3D12.cpp)、[Vulkan Video](Native/VulkanVideoDecode.cpp)、[VAAPI](Native/LinuxVaapi.cpp)、[Metal](Native/Metal.mm)、[Android](Native/AndroidMediaCodec.cpp)。
+实现依据为 [后端选择](../../Runtime/Interop/FFmpegVideoPlayer.Hardware.cs)、[解码器](../../Runtime/Decoding/FFmpegVideoDecoder.cs)、[CPU 转换](../../Runtime/Decoding/VideoFrameConverter.cs) 和各原生桥接：[D3D11](Native/D3D11.cpp)、[D3D12](Native/D3D12.cpp)、[Vulkan Video](Native/VulkanVideoDecode.cpp)、[VAAPI](Native/LinuxVaapi.cpp)、[Metal](Native/Metal.mm)、[Android](Native/AndroidMediaCodec.cpp)。
 
 ## 当前构建未包含或仅部分支持的格式
 
@@ -181,7 +181,7 @@ Vulkan Video 还要求本项目所需的 Vulkan 版本、逐编码 video decode 
 
 ## 已完成的运行验证
 
-本文列出的是当前构建能力全集，并未逐个格式生成素材进行播放测试。已有实测范围和命令见 [FFmpegValidation 结果](../Tests/Modules/FFmpegValidation/RESULTS.md)、[验证说明](../Tests/Modules/FFmpegValidation/README.md) 及 [Apple 记录](APPLE-RESULTS.md)。
+本文列出的是当前构建能力全集，并未逐个格式生成素材进行播放测试。已有实测范围和命令见 [FFmpegValidation 结果](../Tests/FFmpegValidation/RESULTS.md)、[验证说明](../Tests/FFmpegValidation/README.md) 及 [Apple 记录](APPLE-RESULTS.md)。
 
 - AV1 8-bit / 10-bit：Windows、Linux、Android 两种 ABI、macOS ARM64 和 iOS ARM64 模拟器已实际解码；Windows、Linux 和 Android 另通过对应 Unity Player 验证。
 - H.264：已有 Windows、Android 和 macOS 的平台硬件路径验证，具体图形 API、架构、后端及历史版本范围以结果文档为准。
@@ -695,20 +695,20 @@ Vulkan Video 还要求本项目所需的 Vulkan 版本、逐编码 video decode 
 
 | 目标组 | 代表性配置 |
 | --- | --- |
-| Windows | [x86](../../Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows/x86/configure.txt)、[x64](../../Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows/x86_64/configure.txt) |
-| Linux | [x64](../../Assets/Plugins/MajdataPlay/FFmpeg/Native/Linux/x86_64/configure.txt) |
-| Android | [ARMv7](../../Assets/Plugins/MajdataPlay/FFmpeg/Native/Android/armeabi-v7a/configure.txt)、[ARM64](../../Assets/Plugins/MajdataPlay/FFmpeg/Native/Android/arm64-v8a/configure.txt) |
-| macOS | [x64](../../Assets/Plugins/MajdataPlay/FFmpeg/Native/macOS/x86_64/configure.txt)、[ARM64](../../Assets/Plugins/MajdataPlay/FFmpeg/Native/macOS/arm64/configure.txt) |
-| iOS | [device ARM64](../../Assets/Plugins/MajdataPlay/FFmpeg/Native/iOS/configure.txt)；两个 simulator 配置位于本地 `.build/artifacts/ios-simulator-*/configure.txt` |
+| Windows | [x86](../../Native/Windows/x86/configure.txt)、[x64](../../Native/Windows/x86_64/configure.txt) |
+| Linux | [x64](../../Native/Linux/x86_64/configure.txt) |
+| Android | [ARMv7](../../Native/Android/armeabi-v7a/configure.txt)、[ARM64](../../Native/Android/arm64-v8a/configure.txt) |
+| macOS | [x64](../../Native/macOS/x86_64/configure.txt)、[ARM64](../../Native/macOS/arm64/configure.txt) |
+| iOS | [device ARM64](../../Native/iOS/configure.txt)；两个 simulator 配置位于本地 `.build/artifacts/ios-simulator-*/configure.txt` |
 
 重建或升级后，应重新执行以下核对流程，再更新本文：
 
-1. 按 [构建说明](README.md) 构建目标，执行 `python Tools/FFmpeg/verify-artifacts.py` 检查交付库和清单。
+1. 按 [构建说明](README.md) 构建目标，执行 `python Tools~/FFmpeg/verify-artifacts.py` 检查交付库和清单。
 2. 提取各目标 `Enabled decoders`、`Enabled hwaccels` 的名称集合，检查平台与架构差异。不要把列排版顺序作为格式差异。
 3. 在可加载目标库的进程里调用 `av_codec_iterate()` 和 `av_codec_is_decoder()` 枚举，使用 `avcodec_descriptor_get()` 取得格式及媒体类型，并按 codec ID 去重；用 `avcodec_get_hw_config()` 查看已导出的硬件配置。
 4. 对照 Player 的后端选择与桥接帧格式限制；硬件纯入口和内部传递接口单独归类。`AV_CODEC_CAP_HARDWARE` 标志不能单独解决分类问题，当前 `av1` 就需要结合实现判断。
 5. 用实际素材验证关心的位深、profile 和设备；把“已编译”“成功打开”“真正解码”“Player 已显示”分别记录。
 
-API 布局以项目固定的 [codec.h](../../ThirdParty/FFmpeg.AutoGen/FFmpeg/include/libavcodec/codec.h) 和 [codec_desc.h](../../ThirdParty/FFmpeg.AutoGen/FFmpeg/include/libavcodec/codec_desc.h) 为准。枚举与硬件配置 API 的通用含义可参考 [FFmpeg 官方 API 文档](https://ffmpeg.org/doxygen/trunk/group__lavc__core.html)；官方网页会随上游更新，不作为本项目具体版本支持列表的替代。
+API 布局以项目固定的 [codec.h](../../ThirdParty~/FFmpeg.AutoGen/FFmpeg/include/libavcodec/codec.h) 和 [codec_desc.h](../../ThirdParty~/FFmpeg.AutoGen/FFmpeg/include/libavcodec/codec_desc.h) 为准。枚举与硬件配置 API 的通用含义可参考 [FFmpeg 官方 API 文档](https://ffmpeg.org/doxygen/trunk/group__lavc__core.html)；官方网页会随上游更新，不作为本项目具体版本支持列表的替代。
 
 本次核对使用的完整原始枚举与配置集合保存在忽略目录 `.build/codec-support/`，本文已包含全部格式清单，阅读文档不依赖这些本机缓存。

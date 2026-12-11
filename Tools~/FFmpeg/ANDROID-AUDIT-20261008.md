@@ -1,15 +1,17 @@
 # Android FFmpeg native audit — 2026-10-08
 
+> Recorded before the extraction from MajdataPlay; repository paths were converted to this repository's layout (path map in [MIGRATION.md](../../MIGRATION.md)). `Assets/StreamingAssets/...` media and MajdataPlay's own scripts and modules still refer to the MajdataPlay repository.
+
 ## Scope and outcome
 
-Audited `Assets/Plugins/MajdataPlay/FFmpeg/Native/Android/arm64-v8a` and
-`Assets/Plugins/MajdataPlay/FFmpeg/Native/Android/armeabi-v7a` in the shared workspace.
+Audited `Native/Android/arm64-v8a` and
+`Native/Android/armeabi-v7a` in the shared workspace.
 Only the two `libFFmpegUnityBridge.so` files and their `bridge-manifest.json` files
 were replaced. This report is the only added tracked file from this task.
 
 Subsequently authorized fixture follow-ups minimally corrected
-`Tools/Tests/Modules/FFmpegValidation/AndroidNativeSmoke.c` and the three stale ABI3 lines
-in `Tools/FFmpeg/Native/tests/AndroidCapabilitySmoke.cpp`, and updated this report.
+`Tools~/Tests/FFmpegValidation/AndroidNativeSmoke.c` and the three stale ABI3 lines
+in `Tools~/FFmpeg/Native/tests/AndroidCapabilitySmoke.cpp`, and updated this report.
 Neither fixture follow-up nor the later bounded device run modified Android
 native libraries, manifests or `.meta` files.
 
@@ -121,7 +123,7 @@ Used the repository's fixed Unity Editor **6000.3.17f1** Android toolchain:
   Windows NDK short-path compiler invocation.
 
 All build/test writes were isolated to:
-`Tools/FFmpeg/.build/android-audit-20261008`.
+`Tools~/FFmpeg/.build/android-audit-20261008`.
 The per-target prefixes contain private copies of the already verified FFmpeg
 headers and shipped libraries. Shared FFmpeg source, development prefixes and
 download/toolchain caches were never configured, patched or rewritten.
@@ -178,10 +180,10 @@ manifest was changed merely to normalize line endings.
 The following commands were run from the repository root:
 
 ```powershell
-python Tools/FFmpeg/.build/android-audit-20261008/android-audit.py build
-python Tools/FFmpeg/.build/android-audit-20261008/android-link-audit.py
-python Tools/FFmpeg/.build/android-audit-20261008/android-audit.py install
-python Tools/FFmpeg/verify-artifacts.py --targets android-arm64,android-armv7 --skip-host-load
+python Tools~/FFmpeg/.build/android-audit-20261008/android-audit.py build
+python Tools~/FFmpeg/.build/android-audit-20261008/android-link-audit.py
+python Tools~/FFmpeg/.build/android-audit-20261008/android-audit.py install
+python Tools~/FFmpeg/verify-artifacts.py --targets android-arm64,android-armv7 --skip-host-load
 adb devices -l
 ```
 
@@ -244,7 +246,7 @@ supports actual Vulkan Video decoding.
 ### Fixture correction after explicit follow-up authorization
 
 The previously reported stale LGPL assertion in
-`Tools/Tests/Modules/FFmpegValidation/AndroidNativeSmoke.c` is **now corrected**. The change
+`Tools~/Tests/FFmpegValidation/AndroidNativeSmoke.c` is **now corrected**. The change
 is confined to the existing profile assertion and one small capability loop:
 
 - Require `--enable-gpl`, `--enable-version3` and `--disable-nonfree`, matching both
@@ -364,7 +366,7 @@ rendered pixels, or exercise Unity graphics-device ownership/lifecycle.
 
 ### Additional capability-fixture source correction
 
-`Tools/FFmpeg/Native/tests/AndroidCapabilitySmoke.cpp` was changed only in the
+`Tools~/FFmpeg/Native/tests/AndroidCapabilitySmoke.cpp` was changed only in the
 three specifically authorized lines: `abi() != 3` became `abi() != 4`, and the
 two ABI3 diagnostics became ABI4. The Android production `Bridge.cpp` branch
 returns 4. Existing line endings and every other source byte were preserved.

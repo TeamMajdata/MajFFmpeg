@@ -10,8 +10,8 @@ import shutil
 import struct
 import subprocess
 
-ROOT = Path(__file__).resolve().parents[4]
-LOCK = json.loads((ROOT / 'Tools/FFmpeg/ffmpeg.lock.json').read_text())
+ROOT = Path(__file__).resolve().parents[3]
+LOCK = json.loads((ROOT / 'Tools~/FFmpeg/ffmpeg.lock.json').read_text())
 TARGETS = {'win-x86': ('x86', 0x014c), 'win-x64': ('x86_64', 0x8664), 'win-arm64': ('arm64', 0xaa64)}
 SYSTEM_DLLS = {'advapi32.dll', 'avicap32.dll', 'bcrypt.dll', 'd3d11.dll', 'd3d12.dll', 'dxgi.dll',
                'gdi32.dll', 'kernel32.dll', 'msvcrt.dll', 'ntdll.dll', 'ole32.dll', 'oleaut32.dll',
@@ -78,14 +78,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--targets', default='win-x86,win-x64,win-arm64')
     parser.add_argument('--llvm-readobj', default=shutil.which('llvm-readobj') or str(
-        ROOT / 'Tools/FFmpeg/.build/toolchains/llvm-mingw-20260922-ucrt-x86_64/bin/llvm-readobj.exe'))
+        ROOT / 'Tools~/FFmpeg/.build/toolchains/llvm-mingw-20260922-ucrt-x86_64/bin/llvm-readobj.exe'))
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     reports = []
     for target in args.targets.split(','):
         if target not in TARGETS:
             parser.error('Unknown Windows target: ' + target)
-        reports.append(inspect(ROOT / 'Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows' / TARGETS[target][0],
+        reports.append(inspect(ROOT / 'Native/Windows' / TARGETS[target][0],
                                target, args.llvm_readobj))
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

@@ -1,18 +1,26 @@
 # FFmpeg 播放器验收
 
-这些测试使用真实 FFmpeg 库和 Unity 程序集，不使用模拟解码器。本模块随插件走：.NET 工程只编译插件的播放与录制源码（`Assets/Plugins/MajdataPlay/FFmpeg/Runtime`、`Recording/Runtime`）、FFmpeg.AutoGen 和本目录的源码，不编译游戏代码或其他 MajdataPlay 程序集。游戏如何把插件接到 MajDebug、存储层、MRP 和 Android 包装器，由 [FFmpegGameValidation](../FFmpegGameValidation/README.md) 验证。运行前先构建 `Tools/FFmpeg`。
+这些测试使用真实 FFmpeg 库和 Unity 程序集，不使用模拟解码器。本模块随插件走：.NET 工程只编译插件的播放与录制源码（`Runtime`、`Recording/Runtime`）、FFmpeg.AutoGen 和本目录的源码，不编译游戏代码或其他 MajdataPlay 程序集。游戏如何把插件接到 MajDebug、存储层、MRP 和 Android 包装器，由 MajdataPlay 仓库的 `Tools/Tests/Modules/FFmpegGameValidation` 验证。运行前先构建 `Tools~/FFmpeg`。
+
+### 运行位置、Unity 程序集与媒体
+
+- 命令都从本仓库根目录执行（作为 MajdataPlay 子模块时是 `Assets/Plugins/MajdataPlay/FFmpeg`）。先 `git submodule update --init ThirdParty~/FFmpeg.AutoGen`：.NET 工程和原生 smoke 使用其中固定的绑定源码与头文件。
+- .NET 工程从某个已由 Unity 6000.3.17f1 导入的工程的 `Library/ScriptAssemblies` 取 `Unity.Burst`、`Unity.Mathematics`、`Unity.RenderPipelines.Core.Runtime`：默认向上查找包含本仓库的 Unity 工程（有 `ProjectSettings/ProjectVersion.txt` 的目录），单独克隆时用 `-p:UnityScriptAssemblies=<工程>/Library/ScriptAssemblies` 指定。
+- 本仓库不带测试媒体。下文的 `<MajdataPlay>/Assets/StreamingAssets/...` 指 MajdataPlay 仓库中的素材；`run-linux.sh`、`run-apple-native.sh`、`run-ios-native.sh` 和 `run-unity.ps1` 在未传媒体参数时读取环境变量 `FFMPEG_TEST_MEDIA`，`run-unity.ps1` 再退回宿主工程的该素材。
+- `run-unity.ps1` 的隔离工程除插件外还复制 MajdataPlay 的 Android Java 绑定（及其依赖的 Diagnostics、IO、ZString、PolySharp、wrapper 生成器）和 `AndroidMediaCodecEncoderQuery`，因此需要宿主：`-HostProject <MajdataPlay 检出>`、环境变量 `MAJDATAPLAY_ROOT`，或作为子模块时自动使用外层工程。其他脚本只使用本仓库。
+
 
 ## 托管与真实解码
 
 ```powershell
-dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.csproj -- `
-  Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows/x86_64 `
-  "Assets/StreamingAssets/MaiCharts/Original/Zunda Overdance/bg.mp4"
+dotnet run --project Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj -- `
+  Native/Windows/x86_64 `
+  "<MajdataPlay>/Assets/StreamingAssets/MaiCharts/Original/Zunda Overdance/bg.mp4"
 ```
 
 需要 .NET 9 SDK，默认 Unity Editor 路径为 `C:/Program Files/Unity Editors/6000.3.17f1/Editor`；其他安装路径可用 `-p:UnityEditor=...`。此命令在 Windows x64 进程中运行，新增硬件下载检查需要支持 H.264 D3D11VA 的实际 GPU；不带参数只运行不依赖 native 的时钟、码率统计、帧池生命周期/分配、编码选项和 opaque content 输入归一化测试。`<native-directory> --native-content` 是不需要媒体或 GPU 的 Windows 原生协议专用模式。.NET 工程不定义 `ENABLE_PROFILER`，因而不调用 Unity 原生 profiler。入口像宿主启动时一样先安装 [ValidationHostServices.cs](ValidationHostServices.cs) 中的 `ValidationLogSink`（在内存中记录插件 `FFmpegLog` 的日志，不连接未初始化的 Unity logger），并检查四个级别的消息原样到达。隔离 Unity 工程（`run-unity.ps1`、`run-camera-editor.ps1`）把 [SmokeHostServices.cs](SmokeHostServices.cs) 复制到 `Assets/Smoke`：其中的 `SmokeLogSink` 在启动时（Editor 下每次域重载后）安装，把插件日志写入 Unity logger 和报告旁的 `.diagnostics.log`，smoke 检查该文件中的解码器、设备与传输记录。
 
-插件不引用 `MajdataPlay.IO`、`MajdataPlay.MajRenderPipe` 和 Android wrapper DLL，这些能力由宿主安装（见[插件 README](../../../../Assets/Plugins/MajdataPlay/FFmpeg/README.md)）。.NET 入口先检查未安装 opener 时按路径打开编码器会失败，再安装 `ValidationOutputFileOpener`（`FFmpegOutputFiles.Opener`，以 `FileStream` 的 `CreateNew` 创建文件、不覆盖已有文件，并检查这两点），因此 `--encode` 等 native 模式的输出直接由 `FileStream` 创建，不经过游戏的存储层。隔离 Unity 工程的 `SmokeOutputFileOpener` 同样在启动时安装。smoke 只录制 URP / Built-in 相机，不复制 MRP。插件没有自己的 MediaCodec 查询，Android 编码器 fixture 需要游戏的 `AndroidMediaCodecEncoderQuery`（生成的 Java 包装器），这是隔离工程唯一复制的游戏适配器；生成的 `MajdataPlay.Platform.Android` 绑定程序集按 GUID 引用 `MajdataPlay.Diagnostics` 与 `MajdataPlay.IO`，所以隔离工程仍复制这两个程序集（及 ZString），但 smoke 程序集不再引用它们。两个脚本复制插件时先删除隔离工程中旧的 `Runtime` / `Editor` / `Recording`，并删除旧版本复制的 `MajDebugFFmpegLogSink.cs`、`FileSystemFFmpegOutputFileOpener.cs`，避免已删除的源码残留在复用的工程里。
+插件不引用 `MajdataPlay.IO`、`MajdataPlay.MajRenderPipe` 和 Android wrapper DLL，这些能力由宿主安装（见[插件 README](../../../README.md)）。.NET 入口先检查未安装 opener 时按路径打开编码器会失败，再安装 `ValidationOutputFileOpener`（`FFmpegOutputFiles.Opener`，以 `FileStream` 的 `CreateNew` 创建文件、不覆盖已有文件，并检查这两点），因此 `--encode` 等 native 模式的输出直接由 `FileStream` 创建，不经过游戏的存储层。隔离 Unity 工程的 `SmokeOutputFileOpener` 同样在启动时安装。smoke 只录制 URP / Built-in 相机，不复制 MRP。插件没有自己的 MediaCodec 查询，Android 编码器 fixture 需要游戏的 `AndroidMediaCodecEncoderQuery`（生成的 Java 包装器），这是隔离工程唯一复制的游戏适配器；生成的 `MajdataPlay.Platform.Android` 绑定程序集按 GUID 引用 `MajdataPlay.Diagnostics` 与 `MajdataPlay.IO`，所以隔离工程仍复制这两个程序集（及 ZString），但 smoke 程序集不再引用它们。两个脚本复制插件时先删除隔离工程中旧的 `Runtime` / `Editor` / `Recording`，并删除旧版本复制的 `MajDebugFFmpegLogSink.cs`、`FileSystemFFmpegOutputFileOpener.cs`，避免已删除的源码残留在复用的工程里。
 
 覆盖：真实视频元数据、RGBA 解码、PTS、前后 seek、EOF 延迟帧排空、预取消、有界预载、连续 seek、快速关闭，以及人工 AVFrame 的像素级上下方向、四方向旋转、非方形尺寸、YUV limited/full range、动态像素格式、裁剪与超限拒绝。硬件测试创建独立 D3D11VA 设备，在没有 Unity 纹理互操作回调的情况下解码、下载 RGBA、跳转并检查真实像素，断言 `HardwareDecoded` 与 CPU 像素存储同时成立。
 
@@ -24,10 +32,10 @@ dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.cspro
 
 ```powershell
 # 仅托管检查，不加载 FFmpeg native、不调用 Unity/JNI。
-dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.csproj
+dotnet run --project Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj
 # 仅加载 Windows FFmpeg 并检查输入协议，不需要媒体、GPU 或 Unity Player。
-dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.csproj -- `
-  Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows/x86_64 --native-content
+dotnet run --project Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj -- `
+  Native/Windows/x86_64 --native-content
 ```
 
 所有 Windows native 模式在配置 DLL resolver 后调用 `NativeContentChecks.RunWindows()`：通过生产 `FFmpegVideoDecoder.SupportsInputProtocol` 的 `avio_enum_protocols` input 枚举，交替重复断言 `file` 存在、`content` 不存在，防止枚举游标或上次结果污染后续查询；同时断言默认软件解码器 `Open(content URI)` 在 Windows 提供明确的 `NotSupportedException` / content protocol 诊断，而不是交给未知 native 协议或依赖硬件初始化。专用模式输出中的 `Android JNI/device playback NOT VERIFIED` 仅表示这个 Windows 检查入口不提供设备运行时证据；Windows 通过不能记作 Windows 支持 SAF。
@@ -46,22 +54,22 @@ APK/JAR StreamingAssets 仍须先提取为本地编码文件；普通 `UnitySmok
 
 ```powershell
 # ARM64：只构建独立 content APK，不自动运行普通 Android 媒体 smoke。
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -TestAndroidContent -BuildOnly `
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -TestAndroidContent -BuildOnly `
   -Platform Android -Backend IL2CPP -Architecture arm64 -DisableBurst `
-  -WorkDirectory Tools/Tests/Modules/FFmpegValidation/.work/android-content
+  -WorkDirectory Tools~/Tests/FFmpegValidation/.work/android-content
 
 # 将 YOUR_ADB_SERIAL 替换为 adb devices 列出的设备编号；-Media 可选。
-./Tools/Tests/Modules/FFmpegValidation/run-android-content.ps1 `
-  -Apk Tools/Tests/Modules/FFmpegValidation/.work/android-content/Android-arm64-IL2CPP/VideoSmoke.apk `
+./Tools~/Tests/FFmpegValidation/run-android-content.ps1 `
+  -Apk Tools~/Tests/FFmpegValidation/.work/android-content/Android-arm64-IL2CPP/VideoSmoke.apk `
   -Architecture arm64 -Serial 'YOUR_ADB_SERIAL' `
-  -Media "Assets/StreamingAssets/MaiCharts/Original/Zunda Overdance/bg.mp4"
+  -Media "<MajdataPlay>/Assets/StreamingAssets/MaiCharts/Original/Zunda Overdance/bg.mp4"
 
 # ARMv7：为另一 ABI 单独构建，再 install -r 同一个独立测试包。
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -TestAndroidContent -BuildOnly `
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -TestAndroidContent -BuildOnly `
   -Platform Android -Backend IL2CPP -Architecture armv7 -DisableBurst `
-  -WorkDirectory Tools/Tests/Modules/FFmpegValidation/.work/android-content
-./Tools/Tests/Modules/FFmpegValidation/run-android-content.ps1 `
-  -Apk Tools/Tests/Modules/FFmpegValidation/.work/android-content/Android-armv7-IL2CPP/VideoSmoke.apk `
+  -WorkDirectory Tools~/Tests/FFmpegValidation/.work/android-content
+./Tools~/Tests/FFmpegValidation/run-android-content.ps1 `
+  -Apk Tools~/Tests/FFmpegValidation/.work/android-content/Android-armv7-IL2CPP/VideoSmoke.apk `
   -Architecture armv7 -Serial 'YOUR_ADB_SERIAL'
 ```
 
@@ -90,12 +98,12 @@ provider/native 操作若阻塞且不响应 interrupt，测试会请求关闭并
 
 ### Windows 解码超载与工作线程同步
 
-先按 [原生桥接说明](../../../FFmpeg/Native/README.md) 重建包含 GPU 完成查询的同 ABI 桥接，将新桥接和七个匹配的 FFmpeg DLL 放入独立测试目录；不要覆盖正在运行的 Editor 已加载的库。Windows D3D11VA 原生纹理路径可运行专用托管检查：
+先按 [原生桥接说明](../../FFmpeg/Native/README.md) 重建包含 GPU 完成查询的同 ABI 桥接，将新桥接和七个匹配的 FFmpeg DLL 放入独立测试目录；不要覆盖正在运行的 Editor 已加载的库。Windows D3D11VA 原生纹理路径可运行专用托管检查：
 
 ```powershell
-dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.csproj -- `
-  Tools/Tests/Modules/FFmpegValidation/.work/video-overload/native-x64 `
-  "Assets/StreamingAssets/MaiCharts/Original/Zunda Overdance/bg.mp4" --decode-sync
+dotnet run --project Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj -- `
+  Tools~/Tests/FFmpegValidation/.work/video-overload/native-x64 `
+  "<MajdataPlay>/Assets/StreamingAssets/MaiCharts/Original/Zunda Overdance/bg.mp4" --decode-sync
 ```
 
 此模式要求实际 D3D11VA GPU，禁止软件或 CPU 上传回退；检查生产 completion query 的复用、单线程 codec、真实硬件帧及下载像素、seek/preroll、取消、16x 有界后台会话与设备引用归还。它不会初始化 Unity 渲染设备，也不验证游戏 FPS。
@@ -109,18 +117,18 @@ Unity 的 `-TestDecodeOverload` 使用正常 Player 渲染循环，关闭 VSync 
 用户的高吞吐回归样例实际位于 `MaiCharts/FFmpeg Test/H264@1080p/pv.mp4`（H.264、1920×1080、120 FPS、约 79 秒），可对同一已构建 Player 顺序运行三种图形 API：
 
 ```powershell
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 `
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 `
   -Graphics d3d11 -RequireHardware -TestDecodeOverload -DisableBurst `
-  -WorkDirectory Tools/Tests/Modules/FFmpegValidation/.work/render-isolation `
+  -WorkDirectory Tools~/Tests/FFmpegValidation/.work/render-isolation `
   -Media "MaiCharts/FFmpeg Test/H264@1080p/pv.mp4"
 # 仅在生产源码、测试源码、原生 DLL 与素材均未变化时复用构建：
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 `
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 `
   -Graphics d3d12 -RequireHardware -TestDecodeOverload -SkipBuild `
-  -WorkDirectory Tools/Tests/Modules/FFmpegValidation/.work/render-isolation `
+  -WorkDirectory Tools~/Tests/FFmpegValidation/.work/render-isolation `
   -Media "MaiCharts/FFmpeg Test/H264@1080p/pv.mp4"
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 `
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 `
   -Graphics vulkan -RequireHardware -TestDecodeOverload -SkipBuild `
-  -WorkDirectory Tools/Tests/Modules/FFmpegValidation/.work/render-isolation `
+  -WorkDirectory Tools~/Tests/FFmpegValidation/.work/render-isolation `
   -Media "MaiCharts/FFmpeg Test/H264@1080p/pv.mp4"
 ```
 
@@ -129,11 +137,11 @@ Unity 的 `-TestDecodeOverload` 使用正常 Player 渲染循环，关闭 VSync 
 也可用 4K 素材让 16x 的请求明显超过解码吞吐：
 
 ```powershell
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 `
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 `
   -Graphics d3d12 -RequireHardware -TestDecodeOverload `
-  -NativeDirectory Tools/Tests/Modules/FFmpegValidation/.work/video-overload/native-x64 `
-  -WorkDirectory Tools/Tests/Modules/FFmpegValidation/.work/video-overload/unity `
-  -Media Tools/Tests/Modules/FFmpegValidation/.work/video-overload/test-4k30.mp4
+  -NativeDirectory Tools~/Tests/FFmpegValidation/.work/video-overload/native-x64 `
+  -WorkDirectory Tools~/Tests/FFmpegValidation/.work/video-overload/unity `
+  -Media Tools~/Tests/FFmpegValidation/.work/video-overload/test-4k30.mp4
 ```
 
 素材和 GPU 不同会影响测量；检查日志中的实际解码器，D3D11VA 回退不能算作原生 D3D12VA/Vulkan Video 验证。原生 GPU 未就绪帧的提交前复查还需通过对应桥接测试验证。正常 Pixel 检查与这些同步回归共同验证画面和资源生命周期，不能仅以 `FrameReady` 计数断言每个 packet 都更新了像素。
@@ -149,12 +157,12 @@ Unity 的 `-TestDecodeOverload` 使用正常 Player 渲染循环，关闭 VSync 
 ```powershell
 ffmpeg -f lavfi -i "testsrc2=size=1280x720:rate=120" -t 24 -an `
   -c:v libx264 -preset ultrafast -crf 23 -g 120 -bf 2 -pix_fmt yuv420p `
-  Tools/Tests/Modules/FFmpegValidation/.work/test-720p120.mp4
+  Tools~/Tests/FFmpegValidation/.work/test-720p120.mp4
 
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 `
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 `
   -Graphics d3d11 -RequireHardware -TestPlaybackThroughput `
-  -WorkDirectory Tools/Tests/Modules/FFmpegValidation/.work/high-frame-rate `
-  -Media Tools/Tests/Modules/FFmpegValidation/.work/test-720p120.mp4
+  -WorkDirectory Tools~/Tests/FFmpegValidation/.work/high-frame-rate `
+  -Media Tools~/Tests/FFmpegValidation/.work/test-720p120.mp4
 ```
 
 分别改用 `-Graphics d3d12` / `vulkan` 验证对应渲染路径；RX 580 上实际解码器可能仍是 D3D11VA，不应记作原生 D3D12VA / Vulkan Video 验证。如隔离工程遇到无关 Burst AOT 的 ShaderLibrary 解析失败，可追加 `-DisableBurst` 仅在该次隔离构建的命令行禁用 Burst，不修改主工程或全局设置；验证结果应记录该条件。
@@ -168,18 +176,18 @@ ffmpeg -f lavfi -i "testsrc2=size=1280x720:rate=120" -t 24 -an `
 使用新构建的隔离 Player：
 
 ```powershell
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 `
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 `
   -Graphics vulkan -Hardware -DoubleRateSeconds 30 `
-  -WorkDirectory Tools/Tests/Modules/FFmpegValidation/.work/vulkan-2x-rx580 `
+  -WorkDirectory Tools~/Tests/FFmpegValidation/.work/vulkan-2x-rx580 `
   -Media "MaiCharts/FFmpeg Test/H264@1080p/pv.mp4"
 ```
 
 如果已用完全匹配的源码、原生 DLL、图形 API 和 fixture 构建过 Player，可跳过构建并只运行 2x 回归：
 
 ```powershell
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 `
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 `
   -Graphics vulkan -Hardware -DoubleRateSeconds 30 -SkipBuild `
-  -WorkDirectory Tools/Tests/Modules/FFmpegValidation/.work/vulkan-2x-rx580 `
+  -WorkDirectory Tools~/Tests/FFmpegValidation/.work/vulkan-2x-rx580 `
   -Media "MaiCharts/FFmpeg Test/H264@1080p/pv.mp4"
 ```
 
@@ -189,11 +197,11 @@ ffmpeg -f lavfi -i "testsrc2=size=1280x720:rate=120" -t 24 -an `
 
 ### Windows Vulkan Player 启动与窗口变化
 
-`ValidateVulkanPlayerStartup.ps1` 验证已构建的主游戏 Player，而不是空场景 smoke。先把 `MajdataPlay.exe`、`UnityPlayer.dll`、`WinPixEventRuntime.dll`、`MonoBleedingEdge/`、`MajdataPlay_Data/` 及测试用 `settings.json` 副本放入忽略的 `Tools/Tests/Modules/FFmpegValidation/.work/player-crash/`；桥接 DLL 应已更新为待验收构建。Player 会在隔离目录生成运行数据；不要直接使用日常游戏目录。
+`ValidateVulkanPlayerStartup.ps1` 验证已构建的主游戏 Player，而不是空场景 smoke。先把 `MajdataPlay.exe`、`UnityPlayer.dll`、`WinPixEventRuntime.dll`、`MonoBleedingEdge/`、`MajdataPlay_Data/` 及测试用 `settings.json` 副本放入忽略的 `Tools~/Tests/FFmpegValidation/.work/player-crash/`；桥接 DLL 应已更新为待验收构建。Player 会在隔离目录生成运行数据；不要直接使用日常游戏目录。
 
 ```powershell
-./Tools/Tests/Modules/FFmpegValidation/ValidateVulkanPlayerStartup.ps1 `
-  -PlayerDirectory Tools/Tests/Modules/FFmpegValidation/.work/player-crash `
+./Tools~/Tests/FFmpegValidation/ValidateVulkanPlayerStartup.ps1 `
+  -PlayerDirectory Tools~/Tests/FFmpegValidation/.work/player-crash `
   -Attempts 10 -SecondsPerAttempt 8 -MinimizeRestore -Label acquire-fix
 ```
 
@@ -204,9 +212,9 @@ ffmpeg -f lavfi -i "testsrc2=size=1280x720:rate=120" -t 24 -an `
 ### 解码线程过期帧淘汰
 
 ```powershell
-dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.csproj -- `
-  Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows/x86_64 `
-  "Assets/StreamingAssets/MaiCharts/Original/Zunda Overdance/bg.mp4" --eviction
+dotnet run --project Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj -- `
+  Native/Windows/x86_64 `
+  "<MajdataPlay>/Assets/StreamingAssets/MaiCharts/Original/Zunda Overdance/bg.mp4" --eviction
 ```
 
 使用可 seek、长于 2 秒且帧率不低于 24 FPS 的真实素材。容量 1/3/8 的会话覆盖有界预载、不取帧时后台自动追赶与定时唤醒、预配置倍速、共享时钟的时间连续性、暂停与关闭时冻结时间、seek 立即设置目标时间、保留未来帧、连续 seek、持有呈现帧时的池容量与关闭资源归还；EOF 检查保留最后一帧直到呈现并支持回零。测试使用真实 FFmpeg 解码，`--eviction` 不要求硬件后端，也不代表 Unity 呈现或实机验证。默认真实解码模式同样运行这些检查。
@@ -216,10 +224,10 @@ dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.cspro
 ```powershell
 # 生成 D3D11VA 没有解码 profile 的 H.264 High 4:4:4 Predictive 素材（需要 ffmpeg CLI 含 libx264）。
 ffmpeg -f lavfi -i "testsrc2=size=320x240:rate=30" -t 3 -c:v libx264 -pix_fmt yuv444p -g 15 -bf 2 `
-  Tools/Tests/Modules/FFmpegValidation/.work/h264-yuv444p.mp4
-dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.csproj -- `
-  Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows/x86_64 `
-  Tools/Tests/Modules/FFmpegValidation/.work/h264-yuv444p.mp4 --hardware-rejected
+  Tools~/Tests/FFmpegValidation/.work/h264-yuv444p.mp4
+dotnet run --project Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj -- `
+  Native/Windows/x86_64 `
+  Tools~/Tests/FFmpegValidation/.work/h264-yuv444p.mp4 --hardware-rejected
 ```
 
 Windows D3D11 原生纹理路径为了让 worker 侧 GPU 完成标记覆盖每次提交，会把 codec 固定为单线程。GPU 不支持的码流（如 H.264 4:4:4 / 10-bit、缺少对应解码单元的 VP9/AV1/HEVC）在 `get_format` 中拿不到硬件像素格式时，解码器必须以配置的 `ThreadCount` 重新打开软件解码器，而不是继续在单线程 codec 上软解。此模式需要实际 D3D11VA GPU 与包含 GPU 完成查询和 D3D11 staging mapper 的 `FFmpegUnityBridge`；素材必须可 seek、至少 2 秒、恒定帧率且容器时长精确（帧数检查按 `round(duration × fps)` 计算，请使用上面的生成命令），并且 D3D11VA 无法解码。用可硬解的素材运行会在首帧的前置条件检查处明确失败，不能记作通过。
@@ -231,9 +239,9 @@ Windows D3D11 原生纹理路径为了让 worker 侧 GPU 完成标记覆盖每�
 ### 多线程 RGBA 转换
 
 ```powershell
-dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.csproj -- `
-  Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows/x86_64 `
-  "Assets/StreamingAssets/MaiCharts/Original/Zunda Overdance/bg.mp4" --conversion-threads
+dotnet run --project Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj -- `
+  Native/Windows/x86_64 `
+  "<MajdataPlay>/Assets/StreamingAssets/MaiCharts/Original/Zunda Overdance/bg.mp4" --conversion-threads
 ```
 
 CPU 上传路径的 `VideoFrameConverter` 用 `sws_alloc_context` 设置 `SwsContext` 的尺寸、格式、range、`flags` 与 `threads` 后 `sws_init_context`，再以 `sws_frame_start` + `sws_send_slice(0, 高)` + `sws_receive_slice(0, 高)` + `sws_frame_end` 让 libswscale 按 slice 多线程转换到 64 字节对齐的 RGBA staging 帧；任一步失败时释放上下文、本帧回退到原单次 `sws_scale`，下一帧重建上下文，同一尺寸/格式再次失败则持续回退直到尺寸或格式变化。之后的垂直翻转或四分之一旋转复制按 16 行对齐的输出行带（0°/180° 为源行，90°/270° 为源列）分给首次多带转换时才创建的后台线程，每个线程只写完整的输出行；90°/270° 在行带内按 32×32 像素块转置（块内由 Burst 编译的 `VideoPixelKernels` 按 4×4 向量转置），使连续源行写入同一输出行的连续像素（`FFmpeg Video Band N`），调用线程也参与，并等待所有已领取的行带完成后才返回或重抛异常。线程数由 `DecoderOptions.ConversionThreadCount` 决定（包含解码 worker，钳制到 1–16）：默认在逻辑处理器不超过 4 个时为 1，否则为 `clamp(处理器数 - 2, 1, 4)`，与 codec 的 `ThreadCount = min(处理器数, 8)` 共存；libswscale 与复制两阶段先后执行，不同时占用。`DecodedVideoFrame.CopyToSoftware` 仍为单线程。
@@ -251,14 +259,14 @@ Windows x64 Release 参考结果（16 逻辑处理器，默认 4 线程）：108
 
 ### Camera 录制的托管与真实编码验证
 
-不带参数的默认测试还验证 `EncoderOptions` 的尺寸、帧率、最大软件线程数、目标/最大码率和枚举边界，以及构造时的设置快照。`CaptureTimelineChecks` 用 9000 次带抖动的模拟渲染检查 Camera 帧时间戳分配：60 Hz 渲染在 40 种相位下帧开始计时（±1 ms 抖动）不丢帧、渲染时计时（±3 ms）每次最多因首帧重新对齐丢 1 帧；复现旧版逐帧向下取整在帧边界相位的成对丢帧（同一组渲染下报告约 2200 帧丢失）；59.94/60.06 Hz 只跳过或舍弃真实多出/缺少的帧；144 Hz 每帧取最近渲染、30 Hz 保留全部渲染、200 ms 卡顿后重新对齐，且时间戳与时钟偏差不超过 0.75 帧。编译 Camera 组件需主项目已用指定 Unity Editor 完成导入，以提供 `Library/ScriptAssemblies` 中的 `Unity.Collections` 与 `Unity.RenderPipelines.Core.Runtime`；测试只引用这些程序集，不调用 Unity 的 Camera 或 GPU API。
+不带参数的默认测试还验证 `EncoderOptions` 的尺寸、帧率、最大软件线程数、目标/最大码率和枚举边界，以及构造时的设置快照。`CaptureTimelineChecks` 用 9000 次带抖动的模拟渲染检查 Camera 帧时间戳分配：60 Hz 渲染在 40 种相位下帧开始计时（±1 ms 抖动）不丢帧、渲染时计时（±3 ms）每次最多因首帧重新对齐丢 1 帧；复现旧版逐帧向下取整在帧边界相位的成对丢帧（同一组渲染下报告约 2200 帧丢失）；59.94/60.06 Hz 只跳过或舍弃真实多出/缺少的帧；144 Hz 每帧取最近渲染、30 Hz 保留全部渲染、200 ms 卡顿后重新对齐，且时间戳与时钟偏差不超过 0.75 帧。编译 Camera 组件需宿主工程已用指定 Unity Editor 完成导入，以提供其 `Library/ScriptAssemblies`（见上文 `UnityScriptAssemblies`）中的 `Unity.Collections` 与 `Unity.RenderPipelines.Core.Runtime`；测试只引用这些程序集，不调用 Unity 的 Camera 或 GPU API。
 
 使用启用了编码器和输出封装器的同 ABI FFmpeg 原生库运行编码专用模式，第二个参数是输出目录，无需提供外部视频：
 
 ```powershell
-dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.csproj -- `
-  Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows/x86_64 `
-  Tools/Tests/Modules/FFmpegValidation/.work/encoding --encode
+dotnet run --project Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj -- `
+  Native/Windows/x86_64 `
+  Tools~/Tests/FFmpegValidation/.work/encoding --encode
 ```
 
 此模式枚举实际可用的视频编码器，使用真实 `mpeg4` 软件编码器生成 64×48 与需 SIMD 行尾补齐的 78×48 MP4，再用项目真实解码器检查红/蓝上下方向、可选垂直翻转、带缺帧间隔的 PTS、完整帧数、延迟排空与稳定 EOF。额外检查设置快照、实际软件线程数不超过上限、实际编码器/Software/VBR 身份、实时压缩码率非零、硬件偏好回退原因、预取消不会生成文件、取消和打开失败后的文件句柄释放，以及创建输出时不会覆盖已有文件。MPEG4 CBR 另编码并解码 60 帧平坦画面，要求实际压缩码率接近目标，验证原生填充包产生了恒定码率；可支持 CBR 的最大码率会收紧至目标值。若库还包含 `libx264`，同时执行 Matroska 容器中 H.264 软件 CBR 的真实编码和排空验证；否则只验证该软件 CBR 请求被明确拒绝，不能将其记为 H.264 CBR 编码通过。多线程检查以 `MaximumSoftwareThreads = 4` 录制 320×192 的 60 帧运动画面：`mpeg4` 必须报告 4 个 codec worker 且 `SoftwareThreadingMode` 为 `slice`（原生上下文 `active_thread_type` 含 `FF_THREAD_SLICE`），`libx264`（若存在）报告 `codec` 模式并保留 4 个 worker；两者的 RGBA→YUV 颜色转换器（Burst 编译的 `CaptureFrameConverter`，按行对分带）都必须报告 4 个线程，输出逐帧解码并检查颜色方向。此 .NET 进程不加载 Burst，转换器运行同一份托管代码；Burst 编译结果与 libswscale 的颜色一致性由 Unity Test Framework 的 `CaptureFrameConverterTests` 以 `Run-UnityTests.ps1 -BurstSynchronousCompilation` 验证。单线程快照另断言 `none` 模式与 1 个转换线程。
@@ -266,19 +274,19 @@ dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.cspro
 完整软件编码 profile 使用 `--encode-software`，要求四种软件编码器全部存在，并实际编码、解码四种格式的 CBR/VBR 平坦与复杂画面，共 16 个文件。包含 H.264 CBR MP4、x265 原生非法参数拒绝、线程上限、`codec` 线程模式与 2 线程颜色转换器、libvpx/libaom 包装器已启用 `row-mt`、设置快照、并发诊断读取、PTS 间隔、排空和文件所有权验证。输出目录需为本次验证准备的新目录：
 
 ```powershell
-dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.csproj -- `
-  Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows/x86_64 `
-  Tools/Tests/Modules/FFmpegValidation/.work/software-recording-new --encode-software
+dotnet run --project Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj -- `
+  Native/Windows/x86_64 `
+  Tools~/Tests/FFmpegValidation/.work/software-recording-new --encode-software
 ```
 
 将 `--encode` 换为 `--encode-hardware` 会在上述检查之外，强制要求实际 H.264 硬件编码器完成 VBR 和 CBR 两种 60 帧录制，逐帧解码检查像素方向、PTS 和帧数，并检查实际后端/模式/码率。此模式需要受支持的 GPU、驱动和对应 FFmpeg 编码器；软件回退即失败。未执行或失败时不能宣称真实硬件编码通过。
 
-AMF 录制必须加载带 `MajdataPlay-AMF-RC-v1-<补丁哈希前12位>` 版本标记的原生构建，以确认驱动接受了码率模式、VBV、target/peak bitrate 与 HRD/filler。原生补丁会检查每项 SetProperty，并在 Init 后回读最终值；详见 [AMF 补丁说明](../../../FFmpeg/patches/README.md)。用旧的、仍有 AMF 编码器但不带该标记的 fixture 验证拒绝路径：
+AMF 录制必须加载带 `MajdataPlay-AMF-RC-v1-<补丁哈希前12位>` 版本标记的原生构建，以确认驱动接受了码率模式、VBV、target/peak bitrate 与 HRD/filler。原生补丁会检查每项 SetProperty，并在 Init 后回读最终值；详见 [AMF 补丁说明](../../FFmpeg/patches/README.md)。用旧的、仍有 AMF 编码器但不带该标记的 fixture 验证拒绝路径：
 
 ```powershell
-dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.csproj -- `
-  Tools/Tests/Modules/FFmpegValidation/.work/recording-final-native `
-  Tools/Tests/Modules/FFmpegValidation/.work/encoding-unchecked-amf --encode-unchecked-amf
+dotnet run --project Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj -- `
+  Tools~/Tests/FFmpegValidation/.work/recording-final-native `
+  Tools~/Tests/FFmpegValidation/.work/encoding-unchecked-amf --encode-unchecked-amf
 ```
 
 此专用拒绝模式需要旧 AMF 构建，并且本机没有可用的其他 H.264 编码实现；本轮使用 RX 580 与不包含 libx264 的旧录制库。它检查 CBR/VBR 诊断中的补丁标记、不将 H.264 替换为 MPEG4、不创建新输出，以及已有输出字节不被覆盖。新版库应使用 `--encode-hardware` 验证正常打开与实际编码。
@@ -288,9 +296,9 @@ dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.cspro
 当前正式原生库已包含录制能力。缺失能力模式须使用保留的历史播放专用库；它们没有任何编码器，不能将以下目录替换为当前正式插件目录：
 
 ```powershell
-dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.csproj -- `
+dotnet run --project Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj -- `
   <历史播放专用Windows-x64原生库目录> `
-  Tools/Tests/Modules/FFmpegValidation/.work/encoding-unavailable --encode-unavailable
+  Tools~/Tests/FFmpegValidation/.work/encoding-unavailable --encode-unavailable
 ```
 
 所有素材保存在输出目录的独立随机子目录，运行不会覆盖已有文件。上述 .NET 9 检查只验证托管配置和 FFmpeg 编码/封装/解码，不能替代 Unity Camera 最终渲染、异步 GPU 回读、场景销毁、实际硬件编码器、Mono/IL2CPP 或移动平台验证。
@@ -300,9 +308,9 @@ dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.cspro
 `--mux` 验证 `FFmpegMediaMuxer`：先用真实 `mpeg4` 编码 2 秒 64×48@30 的 Matroska 视频（与 capturer 临时文件同一容器），再与 2 秒 48 kHz 立体声正弦 float PCM 合成。
 
 ```powershell
-dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.csproj -- `
-  Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows/x86_64 `
-  Tools/Tests/Modules/FFmpegValidation/.work/muxing --mux
+dotnet run --project Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj -- `
+  Native/Windows/x86_64 `
+  Tools~/Tests/FFmpegValidation/.work/muxing --mux
 ```
 
 检查项：Matroska 输出恰有一条按包复制的视频流（60 包）和一条音频流；库含 AAC encoder 时音频必须为 `aac`，否则为 `pcm_s16le` 并逐字节核对样本值与声道顺序；音视频起点同为 0、时长均约 2 秒、包按时间交错。MP4 在有 AAC 时必须写出 AAC，无 AAC 时接受 mp4 muxer 存 PCM 或明确要求 AAC 的 `NotSupportedException`。音频延迟（`audioDelay`，录制时用于把采集到的音频放回实际被听到的时间）以 250 ms 分别写出 Matroska 与（有 AAC 时）MP4：两条流起点仍为 0、音频时长延长 250 ms；用 libavcodec 解码（遵循 MP4 edit list）后，相对视频起点的首个可闻样本无延迟时在 0、有延迟时在 250 ms，容差 ±25 ms（覆盖 AAC priming 与 pre-echo）；PCM 时逐字节核对前导静音与随后的原始样本。另验证空 PCM 输出纯视频、尾部不完整帧被丢弃、预取消、缺失视频与不可 seek 输出的拒绝。不带参数的默认测试包含 float→16-bit 的舍入/限幅/NaN 和参数校验（含负值与超过 1 分钟的音频延迟）。此模式不覆盖 Bass DSP 采集、Unity Camera 或游戏内 `FFmpegRecorder` 生命周期。
@@ -312,9 +320,9 @@ dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.cspro
 ### 每帧托管分配与帧所有权
 
 ```powershell
-dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.csproj -- `
-  Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows/x86_64 `
-  "Assets/StreamingAssets/MaiCharts/Original/Zunda Overdance/bg.mp4" --allocations
+dotnet run --project Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj -- `
+  Native/Windows/x86_64 `
+  "<MajdataPlay>/Assets/StreamingAssets/MaiCharts/Original/Zunda Overdance/bg.mp4" --allocations
 ```
 
 `--allocations` 用真实 FFmpeg 库分别验证人工 RGBA/YUV 帧转换、软件解码、D3D11VA 下载并转换为 RGBA，以及 D3D11VA 原生帧。先正向校验 `GC.GetAllocatedBytesForCurrentThread()` 能观测已知数组分配，再对每条路径预热并断言一批帧的托管分配总量为 **0 B**；转换测量 512 帧，解码测量最多 120 帧；多线程转换另用 `GC.GetTotalAllocatedBytes(precise: true)` 统计包括行带线程在内的整个进程（见“多线程 RGBA 转换”）。素材需可 seek、至少含 64 帧且长于 2 秒，以覆盖会话压力检查。没有支持该素材的 D3D11VA GPU 时，可改用 `--allocations-software` 只运行转换和软件解码；该模式也可使用 AV1 素材。
@@ -326,9 +334,9 @@ dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.cspro
 相机录制编码线程的稳态分配使用 `--encode-allocations`，输出目录需为本次验证准备的新目录：
 
 ```powershell
-dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.csproj -- `
-  Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows/x86_64 `
-  Tools/Tests/Modules/FFmpegValidation/.work/encode-allocations --encode-allocations
+dotnet run --project Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj -- `
+  Native/Windows/x86_64 `
+  Tools~/Tests/FFmpegValidation/.work/encode-allocations --encode-allocations
 ```
 
 该模式用 libx264 以 320×192@60 VBR 写入 Matroska（与 capturer 临时文件同一容器），按帧修改像素并间或跳过时间戳模拟丢帧，预热 120 帧后测量 300 帧：在调用线程上用 `GC.GetAllocatedBytesForCurrentThread()` 断言 `FFmpegVideoEncoder.Encode` 连同封装写包的托管分配为 **0 B**，并要求测量期间确有压缩包写出；再驱动生产 `VideoEncodeSession`（`TryReserve`/`CompleteReadback`，由其编码线程执行 `TakeNext`、`Encode` 与 `Publish`），因编码线程无法从外部测量，改用 `GC.GetTotalAllocatedBytes(precise: true)` 统计整个进程，要求 300 帧合计少于 300 B，以容忍运行时后台的一次性分配，但足以发现每帧分配。此前每个写出的视频包都会拼接 `"Mux encoded video packet I/O"` 诊断字符串（Unity Mono 上为 78 B，CoreCLR 上为 80 B），修复后两项均为 0 B。该结果来自 .NET 9，Unity Mono/IL2CPP 仍需在 Profiler 中确认编码线程的 `GC.Alloc`。
@@ -338,13 +346,13 @@ dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.cspro
 使用独立 FFmpeg 命令行生成 3 秒的 AV1 测试素材，再用项目的真实原生库运行专用验证；素材和日志留在忽略的 `.work/`：
 
 ```powershell
-New-Item -ItemType Directory -Path Tools/Tests/Modules/FFmpegValidation/.work/av1 -Force | Out-Null
+New-Item -ItemType Directory -Path Tools~/Tests/FFmpegValidation/.work/av1 -Force | Out-Null
 ffmpeg -hide_banner -y -f lavfi -i 'testsrc2=size=128x96:rate=30:duration=3' `
   -an -c:v libaom-av1 -cpu-used 8 -crf 40 -g 30 -pix_fmt yuv420p `
-  Tools/Tests/Modules/FFmpegValidation/.work/av1/test-av1.mp4
-dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.csproj -- `
-  Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows/x86_64 `
-  Tools/Tests/Modules/FFmpegValidation/.work/av1/test-av1.mp4 --av1
+  Tools~/Tests/FFmpegValidation/.work/av1/test-av1.mp4
+dotnet run --project Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj -- `
+  Native/Windows/x86_64 `
+  Tools~/Tests/FFmpegValidation/.work/av1/test-av1.mp4 --av1
 ```
 
 生成素材的命令行工具需要 `libaom-av1` 编码器；验证加载的项目 DLL 需要 `libdav1d` 或 `libaom-av1` 软件解码器。仅有名为 `av1` 的原生解码器不能提供 CPU 软件解码。也可替换为大于 2 秒、可 seek 且画面非均匀的 AV1 素材。
@@ -355,12 +363,12 @@ dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.cspro
 
 此专用模式不需要支持 AV1 的 GPU；通过不代表真实 AV1 硬件解码或 Unity 纹理显示已验证。Unity 显示可继续用 `run-unity.ps1 -Media <AV1素材>` 验证软件模式，以及 `-Hardware` 验证播放器的实际硬件尝试/软件回退；必须检查报告中的实际解码器和传输方式。
 
-可用独立工作目录避免与其他隔离 Unity 验证占用同一工程；`-WorkDirectory` 接受绝对路径或相对仓库根目录的路径，省略时仍使用原 `.work/`：
+可用独立工作目录避免与其他隔离 Unity 验证占用同一工程；`-WorkDirectory` 接受绝对路径或相对本仓库根目录的路径，省略时仍使用原 `.work/`：
 
 ```powershell
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics vulkan `
-  -Hardware -Media Tools/Tests/Modules/FFmpegValidation/.work/av1/test-av1.mp4 `
-  -WorkDirectory Tools/Tests/Modules/FFmpegValidation/.work/av1/unity
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics vulkan `
+  -Hardware -Media Tools~/Tests/FFmpegValidation/.work/av1/test-av1.mp4 `
+  -WorkDirectory Tools~/Tests/FFmpegValidation/.work/av1/unity
 ```
 
 保留旧版未含 AV1 软件库的 DLL 时，可将第三个参数换成 `--av1-unavailable`，检查直接软件模式及硬件设备初始化失败后，都在 `Open` 阶段以包含 `libdav1d`/`libaom-av1` 的明确错误拒绝。此模式只验缺失能力时的诊断，不代表 AV1 播放通过；正常 `--av1` 模式始终要求真实解码成功。
@@ -387,22 +395,22 @@ dotnet run --project Tools/Tests/Modules/FFmpegValidation/FFmpegValidation.cspro
 ## Unity Player
 
 ```powershell
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d11
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d12 -SkipBuild
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics vulkan -SkipBuild
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics glcore -SkipBuild
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d11 -Hardware -SkipBuild
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend IL2CPP -Architecture x64 -Graphics d3d11
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend IL2CPP -Architecture x86 -Graphics d3d11
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend IL2CPP -Architecture x64 -Graphics d3d12 -RequireHardware
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend IL2CPP -Architecture x64 -Graphics vulkan -RequireHardware -SkipBuild
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend IL2CPP -Architecture x64 -Graphics glcore -RequireHardware -SkipBuild
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d11 -TestRecovery
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d11 -HardwareCpuUpload
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d11 -TestDecoderPreference -SkipBuild
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Platform Android -Backend IL2CPP -Architecture arm64
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Platform Android -Backend IL2CPP -Architecture armv7
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Platform Linux -Backend Mono -Architecture x64 -Graphics glcore
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d11
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d12 -SkipBuild
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics vulkan -SkipBuild
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics glcore -SkipBuild
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d11 -Hardware -SkipBuild
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend IL2CPP -Architecture x64 -Graphics d3d11
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend IL2CPP -Architecture x86 -Graphics d3d11
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend IL2CPP -Architecture x64 -Graphics d3d12 -RequireHardware
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend IL2CPP -Architecture x64 -Graphics vulkan -RequireHardware -SkipBuild
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend IL2CPP -Architecture x64 -Graphics glcore -RequireHardware -SkipBuild
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d11 -TestRecovery
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d11 -HardwareCpuUpload
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d11 -TestDecoderPreference -SkipBuild
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Platform Android -Backend IL2CPP -Architecture arm64
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Platform Android -Backend IL2CPP -Architecture armv7
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Platform Linux -Backend Mono -Architecture x64 -Graphics glcore
 ```
 
 隔离项目、构建输出、日志、结果、32×32 纹理读回图均保存在忽略的 `.work/`。脚本不修改主项目场景或 Player Settings。测试包括首帧预载、实际纹理像素、播放、倍速、暂停、seek、步进、停止回零、连续 seek、循环、关闭/取消。图形测试会启动隐藏的 Player，GPU 后端仍需本机驱动支持；不能加 `-nographics`。`-Hardware` 是尝试硬件路径，必须检查报告中的 `TransferMode` 与 fallback，软件回退成功不代表硬件互操作成功。`-RequireHardware` 隐含 `-Hardware` 并增加硬件路径断言，发生软件回退即失败；首次使用该选项需要重新构建包含新断言的测试 Player。
@@ -424,7 +432,7 @@ Windows D3D12/Vulkan 可添加 `-RequireNativeDecoder`，在严格 GPU 模式之
 Android 分支构建 APK，并检查七个 FFmpeg `.so` 和 GPU 桥接的存在、目录、ELF 位数/机器架构。随后连接 API 26+ Vulkan 真机运行：
 
 ```powershell
-./Tools/Tests/Modules/FFmpegValidation/run-android-player.ps1 -Apk ./Tools/Tests/Modules/FFmpegValidation/.work/Android-arm64-IL2CPP/VideoSmoke.apk -Serial <adb设备编号> -Adb <adb.exe路径>
+./Tools~/Tests/FFmpegValidation/run-android-player.ps1 -Apk ./Tools~/Tests/FFmpegValidation/.work/Android-arm64-IL2CPP/VideoSmoke.apk -Serial <adb设备编号> -Adb <adb.exe路径>
 ```
 
 测试 APK 自动提取编码后的 StreamingAssets 文件，先开启严格硬件模式，播放至少 300 帧并连续 seek 10 次；随后关闭严格模式，验证软件/硬件偏好、MediaCodec ByteBuffer 的 CPU 上传、共享失败恢复与日志，最后重新打开原生 GPU 路径。素材应长于 12 秒。测试期间请保持应用未被冻结、屏幕解锁且在前台。`-SkipInstall` 可直接复用已安装的同一 APK。脚本仅安装/更新专用包 `net.majdata.ffmpegplayer.validation`，结果保存在 APK 旁的 `vulkan-hardware-device.txt`。测试中的 `ReadPixels` 仅验证输出；播放器的 GPU 共享路径不调用它。
@@ -432,12 +440,12 @@ Android 分支构建 APK，并检查七个 FFmpeg `.so` 和 GPU 桥接的存在�
 Android AV1 软件验证可用同一 APK 先后运行 8-bit 和 10-bit 素材，无需为换素材重建；每种 ABI 仍需分别构建/安装。以下可选入口通过 Intent extras 关闭硬件和长时间压力模式，复用普通播放/暂停/seek/循环/纹理像素检查，并额外断言 `av1`、`libdav1d`、软件解码与 RGBA 上传。默认硬件验证流程保持不变。
 
 ```powershell
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Platform Android -Backend IL2CPP -Architecture arm64 -Graphics vulkan
-./Tools/Tests/Modules/FFmpegValidation/run-android-player.ps1 -Apk Tools/Tests/Modules/FFmpegValidation/.work/Android-arm64-IL2CPP/VideoSmoke.apk `
-  -Av1Software -Media Tools/Tests/Modules/FFmpegValidation/.work/av1/test-av1.mp4
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Platform Android -Backend IL2CPP -Architecture arm64 -Graphics vulkan
+./Tools~/Tests/FFmpegValidation/run-android-player.ps1 -Apk Tools~/Tests/FFmpegValidation/.work/Android-arm64-IL2CPP/VideoSmoke.apk `
+  -Av1Software -Media Tools~/Tests/FFmpegValidation/.work/av1/test-av1.mp4
 # 保存上一轮证据后复用同一安装：仅更换测试应用自身 files 目录里的素材。
-./Tools/Tests/Modules/FFmpegValidation/run-android-player.ps1 -Apk Tools/Tests/Modules/FFmpegValidation/.work/Android-arm64-IL2CPP/VideoSmoke.apk `
-  -SkipInstall -Av1Software -Media Tools/Tests/Modules/FFmpegValidation/.work/av1/test-av1-10bit.mp4
+./Tools~/Tests/FFmpegValidation/run-android-player.ps1 -Apk Tools~/Tests/FFmpegValidation/.work/Android-arm64-IL2CPP/VideoSmoke.apk `
+  -SkipInstall -Av1Software -Media Tools~/Tests/FFmpegValidation/.work/av1/test-av1-10bit.mp4
 ```
 
 将 `arm64` 改为 `armv7` 可验证另一个 ABI。报告、插件日志（`SmokeLogSink`）及纹理读回图保存在 APK 旁的 `av1-software-device.txt`、`.diagnostics.log`、`.png`；下一次运行会覆盖，需按位深另存证据。报告记录实际图形 API，软件模式允许 Vulkan 或 OpenGLES3，不能把 OpenGLES3 成功记为 Vulkan 验证。原生 `Av1SoftwareSmoke.c` 检查实际像素格式位深，此 Unity 检查额外覆盖 IL2CPP 绑定、生命周期与真实纹理内容；两层结果应分别记录。
@@ -445,9 +453,9 @@ Android AV1 软件验证可用同一 APK 先后运行 8-bit 和 10-bit 素材，
 Linux 分支从 Windows Editor 构建独立 Linux x64 Mono Player，需要安装 Linux Build Support。随后在 Linux 桌面或 WSLg 中运行：
 
 ```bash
-bash Tools/Tests/Modules/FFmpegValidation/run-linux-player.sh glcore
-bash Tools/Tests/Modules/FFmpegValidation/run-linux-player.sh vulkan
-bash Tools/Tests/Modules/FFmpegValidation/run-linux-player.sh vulkan /absolute/path/to/Linux-Player --hardware
+bash Tools~/Tests/FFmpegValidation/run-linux-player.sh glcore
+bash Tools~/Tests/FFmpegValidation/run-linux-player.sh vulkan
+bash Tools~/Tests/FFmpegValidation/run-linux-player.sh vulkan /absolute/path/to/Linux-Player --hardware
 ```
 
 脚本清除 `LD_LIBRARY_PATH`，保留实际 GPU 渲染和像素检查，不能使用 `-nographics`。第二个参数指定 Player 目录，第三个参数 `--hardware` 强制 VAAPI/DMA-BUF 路径。需要对应 GPU 的 VAAPI 驱动和 DRM render node。WSLg 软件光栅器上的通过记录不能替代 Linux 物理 GPU 验证；当前本机 Unity 拒绝 llvmpipe Vulkan 设备，具体限制保留在 RESULTS 中。
@@ -463,15 +471,15 @@ Win32 IL2CPP 使用 Debug C++ 配置，原因是项目已有 FFmpeg.AutoGen 验�
 [Av1SoftwareSmoke.c](Av1SoftwareSmoke.c) 是不依赖 Unity 或 GPU 的 C11 验证程序，可用各目标编译器链接固定 FFmpeg 9.0.1 的头文件与库。它一次接收两个素材，依次要求实际解码为 8-bit 和 10-bit；可复用上方生成的 `test-av1.mp4`、`test-av1-10bit.mp4`。素材需可 seek、长于 2 秒且每帧画面非均匀。
 
 ```bash
-# Linux 示例：prefix 必须来自当前 Tools/FFmpeg 构建，不能使用系统 FFmpeg。
+# Linux 示例：prefix 必须来自当前 Tools~/FFmpeg 构建，不能使用系统 FFmpeg。
 ffmpeg_prefix=/absolute/path/to/pinned/ffmpeg/prefix
 cc -std=c11 -Wall -Wextra -Werror \
-  -I"$ffmpeg_prefix/include" Tools/Tests/Modules/FFmpegValidation/Av1SoftwareSmoke.c \
+  -I"$ffmpeg_prefix/include" Tools~/Tests/FFmpegValidation/Av1SoftwareSmoke.c \
   -L"$ffmpeg_prefix/lib" -Wl,-rpath,"$ffmpeg_prefix/lib" \
   -lavformat -lavcodec -lswscale -lavutil -lm -o /tmp/av1-software-smoke
 /tmp/av1-software-smoke \
-  Tools/Tests/Modules/FFmpegValidation/.work/av1/test-av1.mp4 \
-  Tools/Tests/Modules/FFmpegValidation/.work/av1/test-av1-10bit.mp4
+  Tools~/Tests/FFmpegValidation/.work/av1/test-av1.mp4 \
+  Tools~/Tests/FFmpegValidation/.work/av1/test-av1-10bit.mp4
 ```
 
 程序显式打开 `libdav1d`，检查编译头文件与加载库的版本一致、真实 AV1 帧的像素格式组件位深、无硬件 context、RGBA 像素变化和单调 PTS。它读完整视频并排空延迟帧、确认 EOF 稳定，向前 seek 到视频中点，再回零解码，要求完整帧数、PTS 范围和 RGBA 校验和重现。每个位深独立打印 `PASS`、帧数、实际 seek 时间、像素范围、校验和及检查数；任一素材失败退出码为 1，参数错误为 2。
@@ -488,14 +496,14 @@ Android 使用对应 ARMv7/ARM64 NDK 编译器，保持与原生库相同 API/AB
 
 ```bash
 cc -std=c11 -Wall -Wextra -Werror -I"$ffmpeg_prefix/include" \
-  Tools/Tests/Modules/FFmpegValidation/AudioCodecSmoke.c \
+  Tools~/Tests/FFmpegValidation/AudioCodecSmoke.c \
   -L"$ffmpeg_prefix/lib" -Wl,-rpath,"$ffmpeg_prefix/lib" \
   -lavformat -lavcodec -lswresample -lavutil -lm -o /tmp/audio-codec-smoke
 mkdir -p /tmp/new-audio-codec-output
 /tmp/audio-codec-smoke /tmp/new-audio-codec-output
 ```
 
-Linux 交付目录使用版本化库名：`-l:libavformat.so.63 -l:libavcodec.so.63 -l:libswresample.so.7 -l:libavutil.so.61`。Windows 使用对应架构的 MinGW 和 import libraries，将测试程序放在本次 staged DLL 同目录；macOS 将程序放到 staged dylib 同目录，以匹配 `@loader_path`。Android 使用相同 ABI 的 NDK 编译并在设备上执行。iOS device/simulator 链接 stage 后已合并外部 codec 的静态归档以及 Apple 系统框架；Simulator 签名后由 `simctl spawn` 运行。编译外架构测试程序不等于已执行；本测试不验证扬声器、麦克风、Unity 音频或实时录制吞吐。结果见 `Tools/FFmpeg/AUDIO-RESULTS.md`。
+Linux 交付目录使用版本化库名：`-l:libavformat.so.63 -l:libavcodec.so.63 -l:libswresample.so.7 -l:libavutil.so.61`。Windows 使用对应架构的 MinGW 和 import libraries，将测试程序放在本次 staged DLL 同目录；macOS 将程序放到 staged dylib 同目录，以匹配 `@loader_path`。Android 使用相同 ABI 的 NDK 编译并在设备上执行。iOS device/simulator 链接 stage 后已合并外部 codec 的静态归档以及 Apple 系统框架；Simulator 签名后由 `simctl spawn` 运行。编译外架构测试程序不等于已执行；本测试不验证扬声器、麦克风、Unity 音频或实时录制吞吐。结果见 `Tools~/FFmpeg/AUDIO-RESULTS.md`。
 
 ### 跨平台原生录制检查
 
@@ -503,7 +511,7 @@ Linux 交付目录使用版本化库名：`-l:libavformat.so.63 -l:libavcodec.so
 
 ```bash
 cc -std=c11 -Wall -Wextra -Werror -I"$ffmpeg_prefix/include" \
-  Tools/Tests/Modules/FFmpegValidation/EncoderNativeSmoke.c \
+  Tools~/Tests/FFmpegValidation/EncoderNativeSmoke.c \
   -L"$ffmpeg_prefix/lib" -Wl,-rpath,"$ffmpeg_prefix/lib" \
   -lavformat -lavcodec -lswscale -lavutil -lm -o /tmp/encoder-native-smoke
 mkdir -p /tmp/encoder-recording-output
@@ -520,7 +528,7 @@ Linux 交付目录只保留版本化 `.so`，直接链接交付目录时使用 `
 
 ```bash
 cc -std=c11 -Wall -Wextra -Werror -I"$ffmpeg_prefix/include" \
-  Tools/Tests/Modules/FFmpegValidation/NativeSoftwareEncoderSmoke.c \
+  Tools~/Tests/FFmpegValidation/NativeSoftwareEncoderSmoke.c \
   -L"$ffmpeg_prefix/lib" -Wl,-rpath,"$ffmpeg_prefix/lib" \
   -lavformat -lavcodec -lswscale -lavutil -lm -o /tmp/software-encoder-smoke
 mkdir -p /tmp/software-recording-output
@@ -532,30 +540,30 @@ mkdir -p /tmp/software-recording-output
 ### Linux 加载路径检查
 
 ```bash
-bash Tools/Tests/Modules/FFmpegValidation/run-linux.sh
+bash Tools~/Tests/FFmpegValidation/run-linux.sh
 ```
 
 需要 Linux x64（也可 WSL）、C 编译器、`readelf` 和 `ldd`。可依次传入绝对库目录和视频路径。测试程序仅链接 `libdl`，不在链接阶段依赖 FFmpeg；首先用绝对路径 `dlopen libavformat.so.63`，由产物自身的 `$ORIGIN` RUNPATH 解析 avcodec/avutil，然后加载其余全部七库。运行时明确移除 `LD_LIBRARY_PATH`，并检查实际加载的 avcodec 来源，避免系统安装或测试环境掩盖缺失依赖。还检查 Linux QSV 的 H.264/HEVC/AV1/VP9 编码器注册、当前码率控制补丁标记、VAAPI/libdrm 子设备配置，以及全部九个 QSV 解码器保持禁用；随后实际解码媒体并转换 RGBA。这些检查不创建 Intel 编码会话，不代表 QSV 硬件 CBR/VBR 编码已验证。
 
 2026-10-03 本机 WSL 结果：**PASS，144 checks**，H.264 1920×1080 实际解码 30 帧并缩放到 RGBA32，像素亮度范围 0–177，校验和 `ae2450db4c195031`。七个 staged ELF 库均检查 `$ORIGIN`。证据保存到忽略的 `.work/linux-native.txt`；程序源为 [LinuxNativeSmoke.c](LinuxNativeSmoke.c)。这项结果证明 Linux 库的加载、解封装、解码和像素转换，不代表 Linux Unity 图形显示已经实机验证。
 
-2026-10-31 补齐 QSV 编码交付后复验 **161 checks PASS**，30 帧解码的像素校验和保持一致；四个 QSV 编码器注册及码率检查标记通过，全部 QSV 解码器仍禁用。另通过沿用桥接 ABI 4 加载、四种软件视频编码器 CBR/VBR、MPEG4 和 35 组音频往返。命令、计数与 QSV 无 Intel 实机的限制见 [同日 Linux 构建记录](../../../FFmpeg/BUILD-RESULTS.md)。
+2026-10-31 补齐 QSV 编码交付后复验 **161 checks PASS**，30 帧解码的像素校验和保持一致；四个 QSV 编码器注册及码率检查标记通过，全部 QSV 解码器仍禁用。另通过沿用桥接 ABI 4 加载、四种软件视频编码器 CBR/VBR、MPEG4 和 35 组音频往返。命令、计数与 QSV 无 Intel 实机的限制见 [同日 Linux 构建记录](../../FFmpeg/BUILD-RESULTS.md)。
 
 ## Camera 录制 Player
 
 当前正式原生插件已包含录制 encoder/muxer，以下命令直接使用这些插件。测试使用独立的忽略目录，不修改主工程场景、Player Settings；历史播放专用库仅用于缺少能力诊断：
 
 ```powershell
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d11 `
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d11 `
   -TestCameraCapture `
-  -WorkDirectory Tools/Tests/Modules/FFmpegValidation/.work/camera-builtin
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d11 `
+  -WorkDirectory Tools~/Tests/FFmpegValidation/.work/camera-builtin
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d11 `
   -CaptureUrp `
-  -WorkDirectory Tools/Tests/Modules/FFmpegValidation/.work/camera-urp
+  -WorkDirectory Tools~/Tests/FFmpegValidation/.work/camera-urp
 # 验证用户报告的 H.264 软件 CBR + MP4 组合：
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d11 `
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Backend Mono -Architecture x64 -Graphics d3d11 `
   -TestCameraCapture -CaptureFormat H264 -CaptureRateControl CBR `
-  -WorkDirectory Tools/Tests/Modules/FFmpegValidation/.work/camera-h264-cbr
+  -WorkDirectory Tools~/Tests/FFmpegValidation/.work/camera-h264-cbr
 ```
 
 `NativeDirectory` 是显式可选覆盖；已有正式库具备录制配置时省略。覆盖目录需包含七个 FFmpeg DLL；没有提供 `FFmpegUnityBridge.dll` 时保留项目的同 ABI 桥接。`-CaptureHardware` 额外要求真实 H.264 硬件 CBR，不能用软件回退通过。`-BuildOnly` 只构建，不声称 GPU/编码运行验证通过；`-SkipBuild` 必须使用与当前 fixture/pipeline 相匹配的已构建 Player。
@@ -572,7 +580,7 @@ Camera fixture 通过真实离屏 Camera.Render / URP Standard RenderRequest 驱
 先用上一节 Built-in 命令准备隔离工程，再运行真实 Editor GUI 验证：
 
 ```powershell
-./Tools/Tests/Modules/FFmpegValidation/run-camera-editor.ps1
+./Tools~/Tests/FFmpegValidation/run-camera-editor.ps1
 ```
 
 脚本默认使用 Unity 6000.3.17f1，复用 `.work/camera-builtin/Project-x64-native-video`；`-ProjectDirectory` 只能指定本验证目录 `.work` 内的隔离工程。它使用普通 Editor 事件循环，在 `EditorWindow.OnGUI` 的真实 Layout/Repaint 中绘制 Unity 自动选择的生产 `FFmpegCameraCapturerEditor`，执行录制、Pause/Resume handler、FPS 采样、停止与多选检查。开始/停止调用 runtime API，文件选择窗口和鼠标按钮点击未自动化。窗口关闭、域重载和异步观察器的生命周期也需结合源码审查；这些检查不替代主工程场景和手动 Inspector 交互。
@@ -581,11 +589,11 @@ Camera fixture 通过真实离屏 Camera.Render / URP Standard RenderRequest 驱
 
 ## Android MediaCodec 原生硬件编码
 
-先按 `Tools/FFmpeg/README.md` 重建 `android-arm64,android-armv7`。在 Windows 上使用固定 Unity 6000.3.17f1 的 Android NDK、SDK 和 OpenJDK，以及已授权的 ADB 实机：
+先按 `Tools~/FFmpeg/README.md` 重建 `android-arm64,android-armv7`。在 Windows 上使用固定 Unity 6000.3.17f1 的 Android NDK、SDK 和 OpenJDK，以及已授权的 ADB 实机：
 
 ```powershell
-./Tools/Tests/Modules/FFmpegValidation/run-android-encoders.ps1 -Architecture arm64
-./Tools/Tests/Modules/FFmpegValidation/run-android-encoders.ps1 -Architecture armv7
+./Tools~/Tests/FFmpegValidation/run-android-encoders.ps1 -Architecture arm64
+./Tools~/Tests/FFmpegValidation/run-android-encoders.ps1 -Architecture armv7
 # 多台设备时添加 -Serial；其他编辑器安装路径可用 -UnityEditor 指定。
 ```
 
@@ -595,15 +603,15 @@ Camera fixture 通过真实离屏 Camera.Render / URP Standard RenderRequest 驱
 
 每个可用格式组合覆盖 JNI / NDK、请求 CBR / VBR、平坦 / 复杂画面：320×192、30 fps、60 帧，时间轴中保留一个缺帧间隔；验证实际压缩包、MP4 或 WebM 索引、相同格式的软件解码、全部 60 帧的像素/方向/PTS、编码及解码 EOF 排空、重复 EOF，以及排他创建拒绝覆盖原输出。
 
-MediaCodec 模式与目标码率为请求值。实测码率会记录在日志中，但这些检查不证明驱动回读、最大码率/VBV 限制或恒定填充。Surface 输入、Unity Camera/渲染集成、API 23–28 和其他设备需另行验证。托管录制器按所请求的 CBR/VBR 模式选择经 `MediaCodecList` 确认的硬件组件（最大码率不受保证）；组件列表由游戏的 `AndroidMediaCodecEncoderQuery` 经 `FFmpegMediaCodec.EncoderQuery` 提供，选择逻辑由 `Assets/Tests` 的 `MediaCodecEncoderSelectorTests` 在 Editor 中覆盖，Unity Player 内的实际 MediaCodec 录制通过下节的设备回归单独验证。不支持所请求模式的设备仍回退同格式软件编码。实机结果见 [RESULTS.md](RESULTS.md)。
+MediaCodec 模式与目标码率为请求值。实测码率会记录在日志中，但这些检查不证明驱动回读、最大码率/VBV 限制或恒定填充。Surface 输入、Unity Camera/渲染集成、API 23–28 和其他设备需另行验证。托管录制器按所请求的 CBR/VBR 模式选择经 `MediaCodecList` 确认的硬件组件（最大码率不受保证）；组件列表由游戏的 `AndroidMediaCodecEncoderQuery` 经 `FFmpegMediaCodec.EncoderQuery` 提供，选择逻辑由本仓库 `Tests/EditMode` 的 `MediaCodecEncoderSelectorTests` 在 Editor 中覆盖，Unity Player 内的实际 MediaCodec 录制通过下节的设备回归单独验证。不支持所请求模式的设备仍回退同格式软件编码。实机结果见 [RESULTS.md](RESULTS.md)。
 
 ### Android 托管编码器 CBR/VBR 回归
 
 下面的隔离 Unity Player 直接运行生产 `FFmpegVideoEncoder`，先断言游戏的 `AndroidMediaCodecEncoderQuery` 已在启动时安装，并在临时移除该查询时要求硬件偏好以指明 `FFmpegMediaCodec.EncoderQuery` 的原因回退到同格式软件编码；随后要求实际选择 `h264_mediacodec`、无软件回退，并检查 FFmpeg 私有 `bitrate_mode` 值为 CBR=2 / VBR=1。覆盖 320×192@30 和问题日志中的 1016×1524@120；每组 60 帧，调用 `Complete` 排空并以生产软件解码器逐帧检查尺寸、颜色、PTS 缺帧间隔和稳定 EOF。CBR 设备必须声明支持该模式；该专用回归不会把软件回退视为通过。
 
 ```powershell
-./Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 -Platform Android -Backend IL2CPP -Architecture arm64 -Graphics vulkan -TestAndroidEncoder -WorkDirectory "$env:LOCALAPPDATA/MajdataPlay.EncoderValidation" -BuildOnly
-./Tools/Tests/Modules/FFmpegValidation/run-android-encoder-player.ps1 -Apk "$env:LOCALAPPDATA/MajdataPlay.EncoderValidation/Android-arm64-IL2CPP/VideoSmoke.apk"
+./Tools~/Tests/FFmpegValidation/run-unity.ps1 -Platform Android -Backend IL2CPP -Architecture arm64 -Graphics vulkan -TestAndroidEncoder -WorkDirectory "$env:LOCALAPPDATA/MajdataPlay.EncoderValidation" -BuildOnly
+./Tools~/Tests/FFmpegValidation/run-android-encoder-player.ps1 -Apk "$env:LOCALAPPDATA/MajdataPlay.EncoderValidation/Android-arm64-IL2CPP/VideoSmoke.apk"
 ```
 
 运行前须解锁设备并保持屏幕亮起，否则 Unity 可能无法进入测试脚本。Player 使用独立包名 `net.majdata.ffmpegencoder.validation`。ADB 脚本保存设备报告、插件日志（`SmokeLogSink`）和实际 MP4 到 APK 旁的 `encoder-device-*`。这是生产托管编码/转换/封装与 IL2CPP 的实机验证，输入为合成 CPU RGBA；Camera 渲染、GPU 回读、音频混流和持续 120 fps 吞吐需单独验证。

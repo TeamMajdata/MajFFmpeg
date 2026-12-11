@@ -14,11 +14,11 @@ import unittest
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
-ROOT = Path(__file__).resolve().parents[4]
-SPEC = importlib.util.spec_from_file_location('ffmpeg_qsv_build', ROOT / 'Tools/FFmpeg/build.py')
+ROOT = Path(__file__).resolve().parents[3]
+SPEC = importlib.util.spec_from_file_location('ffmpeg_qsv_build', ROOT / 'Tools~/FFmpeg/build.py')
 BUILD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BUILD)
-SPEC = importlib.util.spec_from_file_location('ffmpeg_qsv_audit', ROOT / 'Tools/FFmpeg/verify-artifacts.py')
+SPEC = importlib.util.spec_from_file_location('ffmpeg_qsv_audit', ROOT / 'Tools~/FFmpeg/verify-artifacts.py')
 AUDIT = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(AUDIT)
 QSV_ENCODERS = {'h264_qsv', 'hevc_qsv', 'av1_qsv', 'vp9_qsv'}

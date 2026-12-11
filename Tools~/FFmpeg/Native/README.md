@@ -84,11 +84,11 @@ The bridge's C ABI uses `cdecl`; Unity lifecycle/render callbacks use Unity's ow
 The parent FFmpeg build scripts can invoke this CMake project after installing FFmpeg. It includes the Unity 6000.3 native headers under `Unity/` with their original license. Override `UNITY_PLUGIN_API` to use another installed Unity SDK.
 
 ```sh
-cmake -S Tools/FFmpeg/Native -B Tools/FFmpeg/.build/bridge \
+cmake -S Tools~/FFmpeg/Native -B Tools~/FFmpeg/.build/bridge \
   -DFFMPEG_ROOT=/absolute/path/to/ffmpeg/install \
   -DFFU_VULKAN_HEADERS=/path/to/pinned/Vulkan-Headers/include \
   -DFFU_BUILD_TESTS=ON
-cmake --build Tools/FFmpeg/.build/bridge --config Release
+cmake --build Tools~/FFmpeg/.build/bridge --config Release
 ```
 
 Windows produces `FFmpegUnityBridge.dll`; Linux and Android produce `libFFmpegUnityBridge.so`; macOS produces `libFFmpegUnityBridge.dylib`; iOS produces `libFFmpegUnityBridge.a`. Cross builds need matching CMake compiler/toolchain settings. CMake does not download FFmpeg or updated Vulkan headers: use the parent build script's pinned header cache for Windows/Linux/Android; the older bundled headers do not cover the new Vulkan Video codecs. Apple builds do not need Vulkan headers.
@@ -104,33 +104,33 @@ With `FFU_BUILD_TESTS=ON`, `FFmpegD3D12VideoSmoke.exe --frames` exercises 100 sy
 The Vulkan tests use the matching FFmpeg development prefix. The negotiation test uses modeled driver capabilities and real FFmpeg buffer references; it verifies feature preservation, private queue remapping, fallback and deferred device/instance destruction. The compute test requires a Vulkan 1.2 loader/ICD with timeline semaphore support and runs actual compute, copies, deferred queue callbacks and GPU fences. It does not claim hardware video decode coverage:
 
 ```sh
-cmake -S Tools/FFmpeg/Native -B Tools/FFmpeg/.build/vulkan-tests \
+cmake -S Tools~/FFmpeg/Native -B Tools~/FFmpeg/.build/vulkan-tests \
   -DFFMPEG_ROOT=/path/to/matching/ffmpeg/prefix \
   -DFFU_VULKAN_HEADERS=/path/to/pinned/Vulkan-Headers/include \
   -DFFU_BUILD_VULKAN_TESTS=ON
-cmake --build Tools/FFmpeg/.build/vulkan-tests --parallel
-Tools/FFmpeg/.build/vulkan-tests/FFmpegUnityVulkanNegotiation
-Tools/FFmpeg/.build/vulkan-tests/FFmpegUnityVulkanCompute
-env -u LD_LIBRARY_PATH python3 Tools/FFmpeg/Native/tests/LoadLinuxBridge.py \
-  Assets/Plugins/MajdataPlay/FFmpeg/Native/Linux/x86_64/libFFmpegUnityBridge.so
+cmake --build Tools~/FFmpeg/.build/vulkan-tests --parallel
+Tools~/FFmpeg/.build/vulkan-tests/FFmpegUnityVulkanNegotiation
+Tools~/FFmpeg/.build/vulkan-tests/FFmpegUnityVulkanCompute
+env -u LD_LIBRARY_PATH python3 Tools~/FFmpeg/Native/tests/LoadLinuxBridge.py \
+  Native/Linux/x86_64/libFFmpegUnityBridge.so
 ```
 
 ### Local validation, 2026-10-03
 
 - Windows x86 and x64 native smoke: **PASS**, sampled white = 255 / black = 0, array slice 1 selected correctly, AVFrame buffer retained before GPU completion and released afterward. Built with LLVM-MinGW clang 23.1.2 and `-Wall -Wextra -Werror`; exported Unity lifecycle names checked without x86 stdcall suffixes. Compiler runtimes are linked statically.
 - Native CMake configure/build: **PASS**, including the smoke executable.
-- Unity 6000.3.17f1 on AMD Radeon RX 580 2048SP: Windows x86/x64, Mono/IL2CPP, D3D11/D3D12/OpenGL/Vulkan **all 16 combinations PASS**, 18 assertions each with real pixel readback and no software fallback. Use `-RequireHardware` with `Tools/Tests/Modules/FFmpegValidation/run-unity.ps1`; unlike `-Hardware`, this fails on fallback.
+- Unity 6000.3.17f1 on AMD Radeon RX 580 2048SP: Windows x86/x64, Mono/IL2CPP, D3D11/D3D12/OpenGL/Vulkan **all 16 combinations PASS**, 18 assertions each with real pixel readback and no software fallback. Use `-RequireHardware` with `Tools~/Tests/FFmpegValidation/run-unity.ps1`; unlike `-Hardware`, this fails on fallback.
 - D3D12 real-adapter native probe: shared D3D11 video-processor output, cross-API fence wait and D3D12 GPU copy **PASS**, white = 255 / black = 0.
 - D3D12 x86/x64 linked-product smoke (`tests/D3D12Smoke.cpp`): **PASS**, four completed GPU submissions and one cancelled packet, correct AVFrame retirement and white = 255 / black = 0. This links the actual bridge translation units and also guards against packet-type linkage/ownership regressions.
 - WGL x86/x64 helper probes: **PASS**, 10 write/lock/sample/unlock iterations for owned, borrowed mutable and borrowed immutable GL storage, including NV12 conversion, wrong-context rejection and COM/GL ownership checks.
 - Vulkan x86/x64 helper probes: **PASS**, 64 shared-resource transfers, 786432 bytes compared exactly, automatic retirement past the queue bound, and caller release before a deferred Unity-style queue callback.
-- Final Unity renderer/backend/architecture results are recorded in `Tools/Tests/Modules/FFmpegValidation/RESULTS.md`; native probes alone do not prove Unity integration.
+- Final Unity renderer/backend/architecture results are recorded in `Tools~/Tests/FFmpegValidation/RESULTS.md`; native probes alone do not prove Unity integration.
 - Apple builds were completed on the connected Mac for macOS x64/ARM64 and iOS device/simulator targets; the Apple M4 VideoToolbox + Metal native validation passed 231 checks. iOS device playback still requires a device run.
 - Linux/Android shared Vulkan compute smoke (`tests/VulkanPortableSmoke.cpp`) on llvmpipe: **PASS**, eight deferred NV12/RGB submissions, 16384 output bytes compared, actual GPU-fence owner retirement, cancellation, the 24-packet cap and stale-device rejection. llvmpipe verifies the Vulkan compute/queue protocol; it does **not** verify VAAPI DMA-BUF or Android AHardwareBuffer import.
 - Linux ABI 3 bridge CMake build, strict-warning compile, SPIR-V validation and staged absolute-path `dlopen` are validated separately. This WSL host has no `/dev/dri` render node, so actual VAAPI decode + DMA-BUF import remains untested here.
 - Android ARM64 and ARMv7 IL2CPP on Xiaomi Mi MIX 2S / Adreno 630, Android API 35, Vulkan 1.1.128: **both PASS**, 33 assertions and 332 presented frames per architecture, `Android MediaCodec AHardwareBuffer + Vulkan GPU conversion (no CPU readback)`, no software fallback. Each run includes 300 frames of sustained playback (approximately 10 seconds), 10 `SeekAsync` calls, and assertions that close clears the displayed texture and prepared state. This validates the actual codec, AHardwareBuffer import and Unity Vulkan conversion; sustained playback exercises image recycling. The device test does not inspect native pending-image counts after close. GPU-fence owner retirement is checked independently by the native Vulkan compute test above.
 
-Staged platform directories include `bridge-manifest.json` build records with binary/source hashes and toolchain information. Unity test logs and reports are under `Tools/Tests/Modules/FFmpegValidation/.work/` (ignored build output).
+Staged platform directories include `bridge-manifest.json` build records with binary/source hashes and toolchain information. Unity test logs and reports are under `Tools~/Tests/FFmpegValidation/.work/` (ignored build output).
 
 ## API references
 

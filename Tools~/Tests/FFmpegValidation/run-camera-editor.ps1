@@ -3,7 +3,8 @@ param(
     [string] $ProjectDirectory = ''
 )
 $ErrorActionPreference = 'Stop'
-$repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../..')).Path
+# This repository (the plugin root).
+$repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
 $work = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '.work'))
 if (-not $ProjectDirectory) {
     $ProjectDirectory = Join-Path $work 'camera-builtin/Project-x64-native-video'
@@ -22,10 +23,10 @@ foreach ($pluginFolder in @('Runtime', 'Editor', 'Recording')) {
     $stalePlugin = Join-Path $project "Assets/Plugins/FFmpeg/$pluginFolder"
     if (Test-Path -LiteralPath $stalePlugin) { Remove-Item -LiteralPath $stalePlugin -Recurse -Force }
 }
-Copy-Item -LiteralPath (Join-Path $repo 'Assets/Plugins/MajdataPlay/FFmpeg/Runtime') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
-Copy-Item -LiteralPath (Join-Path $repo 'Assets/Plugins/MajdataPlay/FFmpeg/Editor') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $repo 'Runtime') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $repo 'Editor') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
 # The capturer and its Inspector are in the optional recording assembly.
-Copy-Item -LiteralPath (Join-Path $repo 'Assets/Plugins/MajdataPlay/FFmpeg/Recording') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $repo 'Recording') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'UnityCameraEditorSmoke.cs') -Destination (Join-Path $project 'Assets/Editor/UnityCameraEditorSmoke.cs') -Force
 # The Inspector records to a path; the project's own services (installed after every domain reload, as a host
 # application installs its own) create the file and keep the plugin's log. The game's sink and opener are not used;

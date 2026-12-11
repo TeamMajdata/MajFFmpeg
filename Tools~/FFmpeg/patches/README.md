@@ -18,9 +18,9 @@
 在未修改的固定源码上检查适用性：
 
 ```powershell
-$amfPatch = (Resolve-Path Tools/FFmpeg/patches/amf-rate-control.patch).Path
-git -C Tools/FFmpeg/.build/source -c core.autocrlf=input apply --check $amfPatch
-Get-FileHash -Algorithm SHA256 Tools/FFmpeg/patches/amf-rate-control.patch
+$amfPatch = (Resolve-Path Tools~/FFmpeg/patches/amf-rate-control.patch).Path
+git -C Tools~/FFmpeg/.build/source -c core.autocrlf=input apply --check $amfPatch
+Get-FileHash -Algorithm SHA256 Tools~/FFmpeg/patches/amf-rate-control.patch
 ```
 
 重建后使用隔离 `.NET 9` 录制验证的 `--encode-hardware` 模式检查实际 H.264 AMF 的 CBR/VBR 打开、码率、像素、PTS 与排空；应同时检查 native 版本标记。`--encode-unchecked-amf` 使用没有此检查标记的旧 AMF 构建，验证拒绝旧实现的诊断、不替换请求格式及不生成/覆盖输出。仅编译不代表驱动上的 GetProperty 或编码已经通过；HEVC、AV1 仍需具备对应格式编码能力的设备单独验证。

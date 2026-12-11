@@ -12,12 +12,12 @@ import unittest
 from contextlib import ExitStack, redirect_stdout
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[4]
-SPEC = importlib.util.spec_from_file_location('verify_artifacts', ROOT / 'Tools/FFmpeg/verify-artifacts.py')
+ROOT = Path(__file__).resolve().parents[3]
+SPEC = importlib.util.spec_from_file_location('verify_artifacts', ROOT / 'Tools~/FFmpeg/verify-artifacts.py')
 VERIFY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VERIFY)
-LOCK = json.loads((ROOT / 'Tools/FFmpeg/ffmpeg.lock.json').read_text(encoding='utf-8'))
-DEPENDENCY_SPEC = importlib.util.spec_from_file_location('build_dependencies', ROOT / 'Tools/FFmpeg/build-dependencies.py')
+LOCK = json.loads((ROOT / 'Tools~/FFmpeg/ffmpeg.lock.json').read_text(encoding='utf-8'))
+DEPENDENCY_SPEC = importlib.util.spec_from_file_location('build_dependencies', ROOT / 'Tools~/FFmpeg/build-dependencies.py')
 DEPENDENCIES = importlib.util.module_from_spec(DEPENDENCY_SPEC)
 DEPENDENCY_SPEC.loader.exec_module(DEPENDENCIES)
 
@@ -274,7 +274,7 @@ class BridgeSourceTests(unittest.TestCase):
         """Verify one mocked production input against a recorded build snapshot."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            source = root / 'Tools/FFmpeg/Native'
+            source = root / 'Tools~/FFmpeg/Native'
             source.mkdir(parents=True)
             (source / 'Bridge.cpp').write_bytes(current)
             manifest = {'sourceSha256': {'Bridge.cpp': hashlib.sha256(recorded).hexdigest()}}

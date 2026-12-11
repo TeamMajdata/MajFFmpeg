@@ -28,7 +28,12 @@ param(
     [switch] $BuildOnly,
     [string] $NativeDirectory = '',
     [string] $Media = '',
-    [string] $WorkDirectory = ''
+    [string] $WorkDirectory = '',
+    # A MajdataPlay checkout. The isolated project stages the game's generated Android Java bindings (with the
+    # Diagnostics, IO, ZString and polyfill sources and the wrapper generator they need) and its MediaCodec encoder
+    # query from it, and its default media file. Defaults to MAJDATAPLAY_ROOT, then to the Unity project that contains
+    # this repository as a submodule.
+    [string] $HostProject = $env:MAJDATAPLAY_ROOT
 )
 $ErrorActionPreference = 'Stop'
 if ($TestAndroidEncoder -and $TestAndroidContent) { throw 'Select one dedicated Android fixture per Player.' }
@@ -51,15 +56,26 @@ if (($Platform -eq 'Windows' -and $Architecture -notin @('x64','x86')) -or ($Pla
 if ($Platform -eq 'Android' -and $Architecture -eq 'arm64' -and $Backend -eq 'Mono') { throw 'Android ARM64 requires IL2CPP' }
 if ($Platform -eq 'Linux' -and $Backend -ne 'Mono') { throw 'This Windows-hosted Linux Player validation supports Mono; build Linux IL2CPP on a supported native toolchain separately' }
 if ($Platform -eq 'Linux' -and $Graphics -notin @('glcore','vulkan')) { throw 'Linux Player validation requires -Graphics glcore or vulkan' }
-$repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../..')).Path
-$expectedUnityVersion = (Select-String -LiteralPath (Join-Path $repo 'ProjectSettings/ProjectVersion.txt') -Pattern '^m_EditorVersion: (.+)$').Matches[0].Groups[1].Value
+# This repository: the plugin, its native libraries and the pinned FFmpeg.AutoGen checkout.
+$plugin = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
+$pluginPackage = Get-Content -LiteralPath (Join-Path $plugin 'package.json') -Raw | ConvertFrom-Json
+$expectedUnityVersion = "$($pluginPackage.unity).$($pluginPackage.unityRelease)"
+if (-not $HostProject) {
+    for ($candidate = Split-Path -Parent $plugin; $candidate; $candidate = Split-Path -Parent $candidate) {
+        if (Test-Path -LiteralPath (Join-Path $candidate 'ProjectSettings/ProjectVersion.txt') -PathType Leaf) { $HostProject = $candidate; break }
+    }
+}
+if (-not $HostProject -or -not (Test-Path -LiteralPath (Join-Path $HostProject 'Assets/Plugins/MajdataPlay/Platform/Android') -PathType Container)) {
+    throw 'The isolated project stages MajdataPlay''s Android Java bindings and MediaCodec encoder query: pass -HostProject <MajdataPlay checkout> or set MAJDATAPLAY_ROOT.'
+}
+$hostRoot = (Resolve-Path -LiteralPath $HostProject).Path
 $selectedUnityVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($UnityEditor).ProductVersion
 if ($selectedUnityVersion -notmatch ('^' + [regex]::Escape($expectedUnityVersion) + '(?:_|$)')) {
     throw "Use Unity $expectedUnityVersion; the selected executable reports $selectedUnityVersion."
 }
 $work = if (-not $WorkDirectory) { Join-Path $PSScriptRoot '.work' }
     elseif ([IO.Path]::IsPathRooted($WorkDirectory)) { [IO.Path]::GetFullPath($WorkDirectory) }
-    else { [IO.Path]::GetFullPath((Join-Path $repo $WorkDirectory)) }
+    else { [IO.Path]::GetFullPath((Join-Path $plugin $WorkDirectory)) }
 $platformPrefix = if ($Platform -eq 'Windows') { '' } else { "$Platform-" }
 # Android's Gradle Prefab paths can exceed Ninja's Windows path limit, especially
 # for armeabi-v7a. Keep the isolated checkout name short.
@@ -67,8 +83,8 @@ $projectName = if ($Platform -eq 'Android') { "P-$Architecture-v4" } else { "Pro
 $project = Join-Path $work $projectName
 $result = Join-Path $work "$platformPrefix$Architecture-$Backend"
 $utf8 = New-Object Text.UTF8Encoding($false)
-if (-not $Media) { $Media = Join-Path $repo 'Assets/StreamingAssets/MaiCharts/Original/Zunda Overdance/bg.mp4' }
-if (-not [IO.Path]::IsPathRooted($Media)) { $Media = Join-Path $repo $Media }
+if (-not $Media) { $Media = if ($env:FFMPEG_TEST_MEDIA) { $env:FFMPEG_TEST_MEDIA } else { Join-Path $hostRoot 'Assets/StreamingAssets/MaiCharts/Original/Zunda Overdance/bg.mp4' } }
+if (-not [IO.Path]::IsPathRooted($Media)) { $Media = Join-Path $plugin $Media }
 if (-not (Test-Path -LiteralPath $Media -PathType Leaf)) { throw "Missing media: $Media" }
 $Media = (Resolve-Path -LiteralPath $Media).Path
 function Write-Json([string] $Path, $Value) { [IO.File]::WriteAllText($Path, ($Value | ConvertTo-Json -Depth 8), $utf8) }
@@ -92,19 +108,19 @@ if (-not $SkipBuild) {
     # (with ZString and the C# required/init polyfills) are staged for the bindings only.
     New-Item -ItemType Directory -Path (Join-Path $project 'Assets/Plugins/MajdataPlay') -Force | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $project 'Assets/Packages') -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $repo 'Assets/Plugins/MajdataPlay/Diagnostics') -Destination (Join-Path $project 'Assets/Plugins/MajdataPlay') -Recurse -Force
+    Copy-Item -LiteralPath (Join-Path $hostRoot 'Assets/Plugins/MajdataPlay/Diagnostics') -Destination (Join-Path $project 'Assets/Plugins/MajdataPlay') -Recurse -Force
     # FFmpeg references neither MRP nor the storage layer; the smokes record URP and
     # Built-in cameras, so MRP is not staged. Stage only the portable storage assembly.
     $storageDestination = Join-Path $project 'Assets/Plugins/MajdataPlay/IO'
     New-Item -ItemType Directory -Path $storageDestination -Force | Out-Null
     foreach ($storageName in @('MajdataPlay.IO.asmdef', 'MajdataPlay.IO.asmdef.meta', 'Storage', 'Storage.meta')) {
-        Copy-Item -LiteralPath (Join-Path $repo "Assets/Plugins/MajdataPlay/IO/$storageName") -Destination $storageDestination -Recurse -Force
+        Copy-Item -LiteralPath (Join-Path $hostRoot "Assets/Plugins/MajdataPlay/IO/$storageName") -Destination $storageDestination -Recurse -Force
     }
     # The game's MediaCodec encoder query and the Android smokes need only the
     # generated Java bindings, not the game's activity callbacks, keyboard or SAF
     # filesystem. Stage the production bindings without JNI doubles or unrelated
     # lifecycle code.
-    $androidSource = Join-Path $repo 'Assets/Plugins/MajdataPlay/Platform/Android'
+    $androidSource = Join-Path $hostRoot 'Assets/Plugins/MajdataPlay/Platform/Android'
     $platformDestination = Join-Path $project 'Assets/Plugins/MajdataPlay/Platform'
     New-Item -ItemType Directory -Path $platformDestination -Force | Out-Null
     $androidDestination = Join-Path $platformDestination 'Android'
@@ -124,9 +140,9 @@ if (-not $SkipBuild) {
     foreach ($javaInput in @('Assets/Plugins/Android/src/java/net/majdata/majdataplay/StorageAccess.java')) {
         $javaDestination = Join-Path $project $javaInput
         New-Item -ItemType Directory -Path (Split-Path -Parent $javaDestination) -Force | Out-Null
-        Copy-Item -LiteralPath (Join-Path $repo $javaInput) -Destination $javaDestination -Force
-        if (Test-Path -LiteralPath (Join-Path $repo "$javaInput.meta")) {
-            Copy-Item -LiteralPath (Join-Path $repo "$javaInput.meta") -Destination "$javaDestination.meta" -Force
+        Copy-Item -LiteralPath (Join-Path $hostRoot $javaInput) -Destination $javaDestination -Force
+        if (Test-Path -LiteralPath (Join-Path $hostRoot "$javaInput.meta")) {
+            Copy-Item -LiteralPath (Join-Path $hostRoot "$javaInput.meta") -Destination "$javaDestination.meta" -Force
         }
     }
     $contentJava = Join-Path $project 'Assets/Plugins/Android/src/java/net/majdata/ffmpegplayer/validation/AndroidContentDeviceActivity.java'
@@ -164,7 +180,7 @@ if (-not $SkipBuild) {
     }
     if (Test-Path -LiteralPath $wrapperSources) { Remove-Item -LiteralPath $wrapperSources -Recurse -Force }
     New-Item -ItemType Directory -Path $wrapperSources -Force | Out-Null
-    $productionSources = Join-Path $repo 'Tools/AndroidJavaWrapper/src'
+    $productionSources = Join-Path $hostRoot 'Tools/AndroidJavaWrapper/src'
     foreach ($extension in Get-ChildItem -LiteralPath $productionSources -Recurse -File -Filter '*.e.cs') {
         $relative = $extension.FullName.Substring($productionSources.Length + 1)
         $destination = Join-Path $wrapperSources $relative
@@ -172,9 +188,9 @@ if (-not $SkipBuild) {
         Copy-Item -LiteralPath $extension.FullName -Destination $destination -Force
     }
     foreach ($name in @('AndroidJavaWrapper.csproj', 'global.json')) {
-        Copy-Item -LiteralPath (Join-Path $repo "Tools/AndroidJavaWrapper/$name") -Destination $wrapperProject -Force
+        Copy-Item -LiteralPath (Join-Path $hostRoot "Tools/AndroidJavaWrapper/$name") -Destination $wrapperProject -Force
     }
-    $cliDirectory = Join-Path $repo 'Tools/CSharp/AndroidJavaWrapperGenerator'
+    $cliDirectory = Join-Path $hostRoot 'Tools/CSharp/AndroidJavaWrapperGenerator'
     Push-Location -LiteralPath $cliDirectory
     try {
         & dotnet build 'AndroidJavaWrapperGenerator.csproj' --configuration Release --nologo
@@ -187,7 +203,7 @@ if (-not $SkipBuild) {
     foreach ($name in @('AndroidJavaWrapperGenerator.csproj', 'global.json')) {
         Copy-Item -LiteralPath (Join-Path $cliDirectory $name) -Destination $isolatedCli -Force
     }
-    Copy-Item -LiteralPath (Join-Path $repo 'ProjectSettings/ProjectVersion.txt') -Destination (Join-Path $project 'ProjectSettings/ProjectVersion.txt') -Force
+    Copy-Item -LiteralPath (Join-Path $hostRoot 'ProjectSettings/ProjectVersion.txt') -Destination (Join-Path $project 'ProjectSettings/ProjectVersion.txt') -Force
     $editorData = Join-Path (Split-Path -Parent $UnityEditor) 'Data'
     $androidPlayer = Join-Path $editorData 'PlaybackEngines/AndroidPlayer'
     $unityArchive = Join-Path $androidPlayer 'Variations/mono/Release/Classes/classes.jar'
@@ -204,30 +220,30 @@ if (-not $SkipBuild) {
     # activity and callback bindings; read these declarations from the repository so
     # the isolated Player packages no additional Java.
     foreach ($activityInput in @('MajdataPlayActivity.java', 'CSharpOnNewIntentCallback.java', 'CSharpOnActivityResultCallback.java', 'CSharpOnDispatchKeyEventCallback.java')) {
-        $generatorArguments += @('--input', (Join-Path $repo "Assets/Plugins/Android/src/java/net/majdata/majdataplay/$activityInput"))
+        $generatorArguments += @('--input', (Join-Path $hostRoot "Assets/Plugins/Android/src/java/net/majdata/majdataplay/$activityInput"))
     }
     & dotnet @generatorArguments
     if ($LASTEXITCODE -ne 0) { throw 'Fresh CLI generation for the isolated FFmpeg project failed.' }
     & dotnet (Join-Path $cliDirectory 'bin/Release/net9.0/AndroidJavaWrapperGenerator.dll') '--build-wrapper' $project '--unity-data' $editorData
     if ($LASTEXITCODE -ne 0) { throw 'Standalone wrapper DLL compilation for the isolated FFmpeg project failed.' }
-    Copy-Item -LiteralPath (Join-Path $repo 'Assets/Plugins/ZString') -Destination (Join-Path $project 'Assets/Plugins') -Recurse -Force
-    Copy-Item -LiteralPath (Join-Path $repo 'Assets/Packages/PolySharp.1.15.0') -Destination (Join-Path $project 'Assets/Packages') -Recurse -Force
-    Copy-Item -LiteralPath (Join-Path $repo 'Assets/Packages/System.Runtime.CompilerServices.Unsafe.6.1.2') -Destination (Join-Path $project 'Assets/Packages') -Recurse -Force
-    Copy-Item -LiteralPath (Join-Path $repo 'Assets/csc.rsp') -Destination (Join-Path $project 'Assets/csc.rsp') -Force
+    Copy-Item -LiteralPath (Join-Path $hostRoot 'Assets/Plugins/ZString') -Destination (Join-Path $project 'Assets/Plugins') -Recurse -Force
+    Copy-Item -LiteralPath (Join-Path $hostRoot 'Assets/Packages/PolySharp.1.15.0') -Destination (Join-Path $project 'Assets/Packages') -Recurse -Force
+    Copy-Item -LiteralPath (Join-Path $hostRoot 'Assets/Packages/System.Runtime.CompilerServices.Unsafe.6.1.2') -Destination (Join-Path $project 'Assets/Packages') -Recurse -Force
+    Copy-Item -LiteralPath (Join-Path $hostRoot 'Assets/csc.rsp') -Destination (Join-Path $project 'Assets/csc.rsp') -Force
     # Replace rather than merge the plugin sources, so that files removed from the
     # repository do not linger in a reused isolated project.
     foreach ($pluginFolder in @('Runtime', 'Editor', 'Recording')) {
         $stalePlugin = Join-Path $project "Assets/Plugins/FFmpeg/$pluginFolder"
         if (Test-Path -LiteralPath $stalePlugin) { Remove-Item -LiteralPath $stalePlugin -Recurse -Force }
     }
-    Copy-Item -LiteralPath (Join-Path $repo 'Assets/Plugins/MajdataPlay/FFmpeg/Runtime') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
-    Copy-Item -LiteralPath (Join-Path $repo 'Assets/Plugins/MajdataPlay/FFmpeg/Editor') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
+    Copy-Item -LiteralPath (Join-Path $plugin 'Runtime') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
+    Copy-Item -LiteralPath (Join-Path $plugin 'Editor') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
     # The optional recording assembly (MajdataPlay.FFmpeg.Recording and its Inspector), which the camera and encoder smokes use.
-    Copy-Item -LiteralPath (Join-Path $repo 'Assets/Plugins/MajdataPlay/FFmpeg/Recording') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
-    if (Test-Path -LiteralPath (Join-Path $repo 'Assets/Plugins/MajdataPlay/FFmpeg/Shaders')) {
-        Copy-Item -LiteralPath (Join-Path $repo 'Assets/Plugins/MajdataPlay/FFmpeg/Shaders') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
+    Copy-Item -LiteralPath (Join-Path $plugin 'Recording') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
+    if (Test-Path -LiteralPath (Join-Path $plugin 'Shaders')) {
+        Copy-Item -LiteralPath (Join-Path $plugin 'Shaders') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
     }
-    $nativeSource = Join-Path $repo $(if ($Platform -eq 'Linux') { 'Assets/Plugins/MajdataPlay/FFmpeg/Native/Linux' } else { 'Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows' })
+    $nativeSource = Join-Path $plugin $(if ($Platform -eq 'Linux') { 'Native/Linux' } else { 'Native/Windows' })
     if (-not (Test-Path -LiteralPath $nativeSource)) { throw "Build native libraries first: $nativeSource" }
     New-Item -ItemType Directory -Path (Join-Path $project 'Assets/Plugins/FFmpeg/Native') -Force | Out-Null
     Copy-Item -LiteralPath $nativeSource -Destination (Join-Path $project 'Assets/Plugins/FFmpeg/Native') -Recurse -Force
@@ -247,7 +263,7 @@ if (-not $SkipBuild) {
         }
     }
     if ($Platform -eq 'Android') {
-        Copy-Item -LiteralPath (Join-Path $repo 'Assets/Plugins/MajdataPlay/FFmpeg/Native/Android') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg/Native') -Recurse -Force
+        Copy-Item -LiteralPath (Join-Path $plugin 'Native/Android') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg/Native') -Recurse -Force
     }
     Copy-Item -LiteralPath $Media -Destination (Join-Path $project 'Assets/StreamingAssets/test.mp4') -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'UnitySmoke.cs') -Destination (Join-Path $project 'Assets/Smoke/UnitySmoke.cs') -Force
@@ -257,7 +273,7 @@ if (-not $SkipBuild) {
     # The plugin has no MediaCodec encoder query of its own; Android lists MediaCodec encoders through
     # the game's query over the generated wrapper, which installs itself at startup. This is the one
     # game adapter the isolated project stages (for the Android encoder fixture).
-    Copy-Item -LiteralPath (Join-Path $repo 'Assets/Scripts/Misc/Recording/AndroidMediaCodecEncoderQuery.cs') -Destination (Join-Path $project 'Assets/Smoke/AndroidMediaCodecEncoderQuery.cs') -Force
+    Copy-Item -LiteralPath (Join-Path $hostRoot 'Assets/Scripts/Misc/Recording/AndroidMediaCodecEncoderQuery.cs') -Destination (Join-Path $project 'Assets/Smoke/AndroidMediaCodecEncoderQuery.cs') -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'UnityCameraSmoke.cs') -Destination (Join-Path $project 'Assets/Smoke/UnityCameraSmoke.cs') -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'UnitySmokeBuild.cs') -Destination (Join-Path $project 'Assets/Editor/UnitySmokeBuild.cs') -Force
     # The Android SAF fixture is a separate app with a real document picker;
@@ -285,7 +301,7 @@ if (-not $SkipBuild) {
     # End-of-phase worker diagnostics are accessed by reflection in the isolated
     # performance harness. Preserve their metadata with High managed stripping.
     [IO.File]::WriteAllText((Join-Path $project 'Assets/Smoke/link.xml'), '<linker><assembly fullname="MajdataPlay.FFmpeg"><type fullname="MajdataPlay.FFmpeg.Internal.VideoDecodeSession" preserve="all" /><type fullname="MajdataPlay.FFmpeg.FFmpegVideoPlayer" preserve="all" /></assembly><assembly fullname="MajdataPlay.FFmpeg.Recording"><type fullname="MajdataPlay.FFmpeg.FFmpegVideoEncoder" preserve="all" /></assembly></linker>', $utf8)
-    $package = (Join-Path $repo 'ThirdParty/FFmpeg.AutoGen/Unity') -replace '\\', '/'
+    $package = (Join-Path $plugin 'ThirdParty~/FFmpeg.AutoGen/Unity') -replace '\\', '/'
     Write-Json (Join-Path $project 'Packages/manifest.json') @{ dependencies = @{ 'net.majdata.ffmpeg-autogen' = "file:$package"; 'com.unity.render-pipelines.universal' = '17.3.0'; 'com.unity.ugui' = '2.0.0'; 'com.unity.modules.ui' = '1.0.0'; 'com.unity.modules.imageconversion' = '1.0.0'; 'com.unity.modules.androidjni' = '1.0.0'; 'com.unity.modules.unitywebrequest' = '1.0.0' } }
     Write-Json (Join-Path $project 'Assets/Smoke/FFmpeg.Player.Smoke.asmdef') @{ name = 'FFmpeg.Player.Smoke'; references = @('MajdataPlay.FFmpeg', 'MajdataPlay.FFmpeg.Recording', 'MajdataPlay.Platform.Android', 'FFmpeg.AutoGen', 'Unity.RenderPipelines.Core.Runtime', 'Unity.RenderPipelines.Universal.Runtime'); allowUnsafeCode = $true }
     Write-Json (Join-Path $project 'Assets/Editor/FFmpeg.Player.Smoke.Editor.asmdef') @{ name = 'FFmpeg.Player.Smoke.Editor'; references = @('FFmpeg.Player.Smoke', 'MajdataPlay.FFmpeg', 'MajdataPlay.FFmpeg.Recording', 'Unity.RenderPipelines.Core.Runtime', 'Unity.RenderPipelines.Universal.Runtime'); includePlatforms = @('Editor') }
@@ -348,7 +364,7 @@ if ($Platform -eq 'Android') {
 if ($Platform -eq 'Linux') {
     Get-Content -LiteralPath (Join-Path $result 'build.txt')
     Write-Output "Linux Player built at: $result"
-    Write-Output 'Run playback validation on Linux/WSLg with Tools/Tests/Modules/FFmpegValidation/run-linux-player.sh.'
+    Write-Output 'Run playback validation on Linux/WSLg with Tools~/Tests/FFmpegValidation/run-linux-player.sh.'
     return
 }
 $suffix = if ($TestCameraCapture) { '-camera' + $(if ($CaptureUrp) { '-urp' } else { '-builtin' }) + $(if ($CaptureHardware) { '-hardware' } else { '-software' }) } elseif ($RequireNativeDecoder) { '-native-decoder' } elseif ($TestRecovery) { '-recovery' } elseif ($TestDecoderPreference) { '-decoder-preference' } elseif ($HardwareCpuUpload) { '-hardware-cpu' } elseif ($Hardware) { '-hardware' } else { '-software' }

@@ -8,7 +8,7 @@ does not copy, update, or rebuild the Player. It starts only that isolated Playe
 checks HWND ownership before each window action, and stops only its own processes.
 Logs and summary.json are saved below .work/vulkan-startup/<label-guid>.
 .EXAMPLE
-./Tools/Tests/Modules/FFmpegValidation/ValidateVulkanPlayerStartup.ps1 -Attempts 10 -MinimizeRestore
+./Tools~/Tests/FFmpegValidation/ValidateVulkanPlayerStartup.ps1 -Attempts 10 -MinimizeRestore
 #>
 param(
     [string] $PlayerDirectory = (Join-Path $PSScriptRoot '.work/player-crash'),

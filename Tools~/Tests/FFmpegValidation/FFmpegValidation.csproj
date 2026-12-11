@@ -7,6 +7,11 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <DefineConstants>UNITY_EDITOR;UNITY_EDITOR_WIN;UNITY_STANDALONE_WIN</DefineConstants>
     <UnityEditor Condition="'$(UnityEditor)' == ''">C:/Program Files/Unity Editors/6000.3.17f1/Editor</UnityEditor>
+    <!-- Unity.Burst, Unity.Mathematics and Core RP come from a Unity project's Library/ScriptAssemblies: by default the
+         project that contains this repository (for example MajdataPlay, with this repository as a submodule), otherwise
+         pass -p:UnityScriptAssemblies=<project>/Library/ScriptAssemblies. -->
+    <UnityProjectPath Condition="'$(UnityProjectPath)' == ''">$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildThisFileDirectory)', 'ProjectSettings/ProjectVersion.txt'))</UnityProjectPath>
+    <UnityScriptAssemblies Condition="'$(UnityScriptAssemblies)' == ''">$(UnityProjectPath)/Library/ScriptAssemblies</UnityScriptAssemblies>
     <RestoreSources>$(MSBuildThisFileDirectory)</RestoreSources>
     <NuGetAudit>false</NuGetAudit>
     <NoWarn>$(NoWarn);8981;0108;0169</NoWarn>
@@ -27,14 +32,18 @@
     <Compile Include="ValidationHostServices.cs" />
     <!-- Only the plugin (playback and recording), FFmpeg.AutoGen and Unity: the game's adapters, storage, diagnostics and MRP
          are validated by ../FFmpegGameValidation. -->
-    <Compile Include="../../../../Assets/Plugins/MajdataPlay/FFmpeg/Runtime/**/*.cs" />
-    <Compile Include="../../../../Assets/Plugins/MajdataPlay/FFmpeg/Recording/Runtime/**/*.cs" />
-    <Compile Include="../../../../ThirdParty/FFmpeg.AutoGen/Unity/Runtime/**/*.cs" />
+    <Compile Include="../../../Runtime/**/*.cs" />
+    <Compile Include="../../../Recording/Runtime/**/*.cs" />
+    <Compile Include="../../../ThirdParty~/FFmpeg.AutoGen/Unity/Runtime/**/*.cs" />
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(UnityEditor)/Data/Managed/UnityEngine/UnityEngine.CoreModule.dll</HintPath></Reference>
     <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(UnityEditor)/Data/Managed/UnityEngine/UnityEngine.ImageConversionModule.dll</HintPath></Reference>
     <Reference Include="UnityEngine.AndroidJNIModule"><HintPath>$(UnityEditor)/Data/Managed/UnityEngine/UnityEngine.AndroidJNIModule.dll</HintPath></Reference>
-    <Reference Include="Unity.Burst"><HintPath>../../../../Library/ScriptAssemblies/Unity.Burst.dll</HintPath></Reference>
-    <Reference Include="Unity.Mathematics"><HintPath>../../../../Library/ScriptAssemblies/Unity.Mathematics.dll</HintPath></Reference>
-    <Reference Include="Unity.RenderPipelines.Core.Runtime"><HintPath>../../../../Library/ScriptAssemblies/Unity.RenderPipelines.Core.Runtime.dll</HintPath></Reference>
+    <Reference Include="Unity.Burst"><HintPath>$(UnityScriptAssemblies)/Unity.Burst.dll</HintPath></Reference>
+    <Reference Include="Unity.Mathematics"><HintPath>$(UnityScriptAssemblies)/Unity.Mathematics.dll</HintPath></Reference>
+    <Reference Include="Unity.RenderPipelines.Core.Runtime"><HintPath>$(UnityScriptAssemblies)/Unity.RenderPipelines.Core.Runtime.dll</HintPath></Reference>
   </ItemGroup>
+  <Target Name="CheckUnityInputs" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('../../../ThirdParty~/FFmpeg.AutoGen/Unity/Runtime')" Text="FFmpeg.AutoGen is missing: run git submodule update --init ThirdParty~/FFmpeg.AutoGen." />
+    <Error Condition="!Exists('$(UnityScriptAssemblies)/Unity.Burst.dll')" Text="Unity.Burst.dll was not found in '$(UnityScriptAssemblies)'. Open a Unity project that contains this repository once, or pass -p:UnityScriptAssemblies=&lt;project&gt;/Library/ScriptAssemblies." />
+  </Target>
 </Project>

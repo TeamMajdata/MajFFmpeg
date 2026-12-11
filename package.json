@@ -1,0 +1,25 @@
+{
+  "name": "net.majdata.majffmpeg",
+  "displayName": "MajFFmpeg",
+  "version": "0.1.0",
+  "unity": "6000.3",
+  "unityRelease": "17f1",
+  "description": "FFmpeg 9.0.1 video playback (software and native GPU decoding) and optional camera recording for Unity Mono and IL2CPP, with prebuilt native libraries for Windows, Linux, macOS, Android and iOS. Extracted from MajdataPlay.",
+  "license": "GPL-3.0-only",
+  "author": {
+    "name": "TeamMajdata"
+  },
+  "keywords": [
+    "ffmpeg",
+    "video",
+    "recording",
+    "il2cpp"
+  ],
+  "dependencies": {
+    "net.majdata.ffmpeg-autogen": "9.0.1-unity.2",
+    "com.unity.burst": "1.8.29",
+    "com.unity.mathematics": "1.3.3",
+    "com.unity.render-pipelines.core": "17.3.0",
+    "com.unity.modules.androidjni": "1.0.0"
+  }
+}

@@ -174,7 +174,7 @@ namespace MajdataPlay.FFmpeg.Interop
                 case 200:
                     return "Unity's Vulkan GPU has no accessible matching /dev/dri/renderD* device.";
                 case 201:
-                    return "The loaded Linux FFmpeg was built without VAAPI. Rebuild using Tools/FFmpeg.";
+                    return "The loaded Linux FFmpeg was built without VAAPI. Rebuild using the plugin's Tools~/FFmpeg.";
                 case 202:
                     return "The VAAPI driver could not open the DRM device used by Unity's Vulkan GPU.";
                 case 300:

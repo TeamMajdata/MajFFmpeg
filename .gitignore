@@ -1,0 +1,22 @@
+# Unity skips folders whose names end in "~" (Tools~, ThirdParty~), which keeps the build tooling, the validation
+# programs and the FFmpeg.AutoGen checkout out of a consumer's project. Many global ignore files ignore "*~" (editor
+# backups); re-include ours so that new files in them are not silently left out.
+!/Tools~/
+!/ThirdParty~/
+
+# Operating system and IDE state
+.DS_Store
+Thumbs.db
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.swp
+
+# Python bytecode (the build and audit scripts run with -B, but plain runs create it)
+__pycache__/
+*.pyc
+
+# Local build caches and isolated Unity projects live in ignored folders next to their scripts:
+# Tools~/FFmpeg/.build/ and Tools~/Tests/*/.work/ (see the .gitignore files there).

@@ -1,5 +1,7 @@
 # Linux x64 FFmpeg/native audit — 2026-10-08
 
+> 本记录写于从 MajdataPlay 拆分之前；仓库内路径已按本仓库布局换算（对照见根目录 [MIGRATION.md](../../MIGRATION.md)），`Assets/StreamingAssets/...` 媒体及 MajdataPlay 自身的脚本、模块仍指 MajdataPlay 仓库。
+
 ## 结论与范围
 
 - 七个 FFmpeg 原生库与固定 `n9.0.1` / commit `bf1b838f2ab88b4f8fd83443325c782ea0e0f7fa` 匹配：完整运行时版本、绑定头文件、SHA256、ELF、SONAME、RUNPATH、动态依赖及 Unity importer 均通过；**不需要且未重编七库**。
@@ -10,7 +12,7 @@
 
 ## 前置阅读与工具链
 
-已读取仓库 AGENTS/README、FFmpeg runtime README、Tools/FFmpeg 和 Native 构建说明、runtime/editor `.asmdef`、FFmpegValidation README 相关 Linux/native/Unity 验证入口；检查作用域内无额外 AGENTS 覆盖。
+已读取仓库 AGENTS/README、FFmpeg runtime README、Tools~/FFmpeg 和 Native 构建说明、runtime/editor `.asmdef`、FFmpegValidation README 相关 Linux/native/Unity 验证入口；检查作用域内无额外 AGENTS 覆盖。
 
 主 agent 已初始化子模块。开始时执行 `git status --short`，工作区干净；后续其他平台/共享文件改动不由本 agent 编辑或清理。
 
@@ -18,7 +20,7 @@
 - GCC/G++ 13.3.0，Python 3.12.3，CMake 3.28.3，Ninja，GNU readelf/ldd。
 - 隔离构建使用已有 `vaapi-packages/root` 的 pkgconf/VAAPI/DRM 和 `linux-packages/usr/bin` 的 patchelf/NASM。系统默认 PATH 会误找到 Windows Strawberry 的 pkg-config；没有使用它。
 - 复用共享缓存只读：锁定 FFmpeg 源码、固定 Vulkan-Headers SDK 1.4.328.1（commit `19725e4d48082fe78e26622b15d3080ccd54112b`）及 Ubuntu 原始 `.deb`；没有并发修改源码、下载锁或缓存。
-- 唯一新增构建/证据根：`Tools/FFmpeg/.build/linux-audit-20261008`（忽略目录）。
+- 唯一新增构建/证据根：`Tools~/FFmpeg/.build/linux-audit-20261008`（忽略目录）。
 
 ## 锁定版本与 ELF 审计
 
@@ -56,7 +58,7 @@
 
 ## Bridge 重建与部署
 
-仅调用 `Tools/FFmpeg/build.py` 的 `toolchain` / `bridge_plan` / `build_bridge`，不调用全量 FFmpeg 构建。为本次创建私有 include/lib prefix：include 来自已验证的绑定头文件，lib 链接当前 staged 库；不会修改子模块或已有 prefix。
+仅调用 `Tools~/FFmpeg/build.py` 的 `toolchain` / `bridge_plan` / `build_bridge`，不调用全量 FFmpeg 构建。为本次创建私有 include/lib prefix：include 来自已验证的绑定头文件，lib 链接当前 staged 库；不会修改子模块或已有 prefix。
 
 - 编译输入：`Bridge.cpp`、`VulkanPlatform.cpp`、`VulkanPortable.cpp`、`VulkanVideoDecode.cpp`、`LinuxVaapi.cpp` 和其头文件/Unity SDK/SPIR-V/固定 Vulkan 头文件。
 - CMake Release + Ninja，GCC/G++ 13.3.0，静态 C++/GCC bridge runtime，`$ORIGIN` RUNPATH。
@@ -72,8 +74,8 @@
 
 | 验证 | 实际结果 |
 | --- | --- |
-| `python Tools/FFmpeg/verify-artifacts.py --targets linux-x64 --skip-host-load`（Windows） | PASS：七库 SHA/ELF/importer/full version provenance、三个依赖/版权、bridge hash/fingerprint |
-| `python3 Tools/FFmpeg/verify-artifacts.py --targets linux-x64`（WSL） | PASS：上述静态检查 + 真实七库精确 ABI/libversion 和 bridge ABI 4 加载；libdav1d/硬件配置/录制入口存在检查通过，不等同设备编码解码 |
+| `python Tools~/FFmpeg/verify-artifacts.py --targets linux-x64 --skip-host-load`（Windows） | PASS：七库 SHA/ELF/importer/full version provenance、三个依赖/版权、bridge hash/fingerprint |
+| `python3 Tools~/FFmpeg/verify-artifacts.py --targets linux-x64`（WSL） | PASS：上述静态检查 + 真实七库精确 ABI/libversion 和 bridge ABI 4 加载；libdav1d/硬件配置/录制入口存在检查通过，不等同设备编码解码 |
 | README `run-linux.sh`，未设置 `LD_LIBRARY_PATH` | **PASS，144 checks**；H.264 1920×1080，30 frames，RGBA 0–177，checksum `ae2450db4c195031`；avformat 绝对 dlopen，avcodec 实际来自 staged 目录 |
 | `LoadLinuxBridge.py <staged bridge>`，未设置 `LD_LIBRARY_PATH` | PASS：ABI 4、缺失设备/非法帧防护、空 retirement，同目录 FFmpeg/VAAPI 依赖来源 |
 | `FFmpegUnityVulkanLifetime` | PASS：inactive generation 保留 GPU owner；仅完成 fence/真实 device-lost 可退休；并发 shutdown/resource lock 无 ABBA deadlock/stale-generation packet |
@@ -90,10 +92,10 @@
 Windows build 命令：
 
 ```powershell
-& Tools/Tests/Modules/FFmpegValidation/run-unity.ps1 `
+& Tools~/Tests/FFmpegValidation/run-unity.ps1 `
   -UnityEditor 'C:/Program Files/Unity Editors/6000.3.17f1/Editor/Unity.exe' `
   -Platform Linux -Backend Mono -Architecture x64 -Graphics glcore -BuildOnly `
-  -WorkDirectory Tools/FFmpeg/.build/linux-audit-20261008/unity
+  -WorkDirectory Tools~/FFmpeg/.build/linux-audit-20261008/unity
 ```
 
 初次验证时，Windows checkout 的共享 `.sh` 是 CRLF；直接 Bash 调用原 `run-linux.sh` 首先在 `pipefail\r` 处失败，未开始 native 检查。首次测试未编辑共享脚本，而是使用 `run-repo-shell.py` 将同一文件内容在内存转换 LF，以原文件路径作为 `$0`，原 `here`/repo/media/.work 语义不变后实际执行。Unity Player runner 在忽略目录使用 LF 等价副本，并显式提供新 Player 的绝对目录；这些先前结果和限制准确，保持原记录。随后已按有限授权完成下节 LF-only 修复，原脚本现在可以直接执行，不再需要此转换层。
@@ -101,10 +103,10 @@ Windows build 命令：
 对应首次验证的 WSL 调用记录（保留历史证据；修复后不再需要 LF shim）：
 
 ```bash
-root="$PWD/Tools/FFmpeg/.build/linux-audit-20261008"
-libs="$PWD/Assets/Plugins/MajdataPlay/FFmpeg/Native/Linux/x86_64"
-TMPDIR="$root/tmp" env -u LD_LIBRARY_PATH python3 "$root/run-repo-shell.py"   "$PWD/Tools/Tests/Modules/FFmpegValidation/run-linux.sh" "$libs"
-env -u LD_LIBRARY_PATH python3 Tools/FFmpeg/Native/tests/LoadLinuxBridge.py   "$libs/libFFmpegUnityBridge.so"
+root="$PWD/Tools~/FFmpeg/.build/linux-audit-20261008"
+libs="$PWD/Native/Linux/x86_64"
+TMPDIR="$root/tmp" env -u LD_LIBRARY_PATH python3 "$root/run-repo-shell.py"   "$PWD/Tools~/Tests/FFmpegValidation/run-linux.sh" "$libs"
+env -u LD_LIBRARY_PATH python3 Tools~/FFmpeg/Native/tests/LoadLinuxBridge.py   "$libs/libFFmpegUnityBridge.so"
 env -u LD_LIBRARY_PATH bash "$root/run-linux-player-lf.sh" glcore "$root/unity/Linux-x64-Mono"
 env -u LD_LIBRARY_PATH bash "$root/run-linux-player-lf.sh" vulkan "$root/unity/Linux-x64-Mono"
 ```
@@ -117,20 +119,20 @@ C11 录制检查使用 `-std=c11 -Wall -Wextra -Werror`、绑定 include、当�
 
 | 文件 | bytes 变化 | 实际改动 |
 | --- | --- | --- |
-| `Tools/FFmpeg/build.sh` | 148 → 144 | 去除 4 个 CRLF 中的 CR |
-| `Tools/Tests/Modules/FFmpegValidation/run-linux.sh` | 923 → 904 | 去除 19 个 CRLF 中的 CR |
-| `Tools/Tests/Modules/FFmpegValidation/run-linux-player.sh` | 1456 → 1421 | 去除 35 个 CRLF 中的 CR |
+| `Tools~/FFmpeg/build.sh` | 148 → 144 | 去除 4 个 CRLF 中的 CR |
+| `Tools~/Tests/FFmpegValidation/run-linux.sh` | 923 → 904 | 去除 19 个 CRLF 中的 CR |
+| `Tools~/Tests/FFmpegValidation/run-linux-player.sh` | 1456 → 1421 | 去除 35 个 CRLF 中的 CR |
 
 转换后字节逐一断言等于转换前 `bytes.replace(b'\r\n', b'\n')`，LF-normalized SHA256 完全一致，且没有残留 CR；未改变逻辑、缩进或其他脚本。主 agent 负责 `.gitattributes` 的 shell LF 规则，本 agent 没有编辑 `.gitattributes`、`build.py` 或 README。
 
 WSL 直接对原始路径执行：
 
 ```bash
-bash -n Tools/FFmpeg/build.sh
-bash -n Tools/Tests/Modules/FFmpegValidation/run-linux.sh
-bash -n Tools/Tests/Modules/FFmpegValidation/run-linux-player.sh
-TMPDIR="$PWD/Tools/FFmpeg/.build/linux-audit-20261008/tmp" \
-  env -u LD_LIBRARY_PATH bash Tools/Tests/Modules/FFmpegValidation/run-linux.sh
+bash -n Tools~/FFmpeg/build.sh
+bash -n Tools~/Tests/FFmpegValidation/run-linux.sh
+bash -n Tools~/Tests/FFmpegValidation/run-linux-player.sh
+TMPDIR="$PWD/Tools~/FFmpeg/.build/linux-audit-20261008/tmp" \
+  env -u LD_LIBRARY_PATH bash Tools~/Tests/FFmpegValidation/run-linux.sh
 ```
 
 **三份 `bash -n` 均 PASS。直接原 `run-linux.sh` PASS，退出 0，144 checks**：staged avformat 绝对 dlopen、自身 `$ORIGIN` 依赖解析，H.264 1920×1080 / 30 frames，RGBA 0–177，checksum `ae2450db4c195031`，与先前结果一致。已修正按 README 直接运行的复现障碍；没有重跑 encoder 或 Unity Player 长测试，也没有变更先前结果及平台/硬件限制。
@@ -146,13 +148,13 @@ TMPDIR="$PWD/Tools/FFmpeg/.build/linux-audit-20261008/tmp" \
 ## 文件与最终检查
 
 实际操作的受控文件：
-- `Assets/Plugins/MajdataPlay/FFmpeg/Native/Linux/x86_64/libFFmpegUnityBridge.so`
-- `Assets/Plugins/MajdataPlay/FFmpeg/Native/Linux/x86_64/bridge-manifest.json`
-- `Assets/Plugins/MajdataPlay/FFmpeg/Native/Linux/x86_64/libva.copyright`
-- `Assets/Plugins/MajdataPlay/FFmpeg/Native/Linux/x86_64/libva-drm.copyright`
-- `Assets/Plugins/MajdataPlay/FFmpeg/Native/Linux/x86_64/libdrm.copyright`
-- `Tools/FFmpeg/LINUX-AUDIT-20261008.md`（本报告）。
-- 后续仅换行授权：`Tools/FFmpeg/build.sh`、`Tools/Tests/Modules/FFmpegValidation/run-linux.sh`、`Tools/Tests/Modules/FFmpegValidation/run-linux-player.sh`。
+- `Native/Linux/x86_64/libFFmpegUnityBridge.so`
+- `Native/Linux/x86_64/bridge-manifest.json`
+- `Native/Linux/x86_64/libva.copyright`
+- `Native/Linux/x86_64/libva-drm.copyright`
+- `Native/Linux/x86_64/libdrm.copyright`
+- `Tools~/FFmpeg/LINUX-AUDIT-20261008.md`（本报告）。
+- 后续仅换行授权：`Tools~/FFmpeg/build.sh`、`Tools~/Tests/FFmpegValidation/run-linux.sh`、`Tools~/Tests/FFmpegValidation/run-linux-player.sh`。
 
 三个 copyright 仅恢复原始 LF 字节，内容与 index 一致；预期 tracked 内容 diff 只有 bridge 二进制、bridge manifest 和本报告。所有新增 helper/构建/Player/媒体/日志在忽略缓存；`run-linux.sh` 原有忽略 `.work/linux-native.txt` 由正常测试入口写入。
 

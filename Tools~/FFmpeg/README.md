@@ -8,7 +8,7 @@
 
 `ffmpeg.lock.json` 固定官方 `n9.0.1` 的 commit
 `bf1b838f2ab88b4f8fd83443325c782ea0e0f7fa`。它与项目
-`ThirdParty/FFmpeg.AutoGen/FFmpeg/include` 中的公开头文件逐文件匹配。
+`ThirdParty~/FFmpeg.AutoGen/FFmpeg/include` 中的公开头文件逐文件匹配。
 每次构建都会核对 commit、比较绑定头文件（仅归一化 CRLF；排除构建生成的 `avconfig.h`、`ffversion.h`），再应用仓库中的 [AMF 码率控制检查补丁](patches/amf-rate-control.patch)、[x265 参数检查补丁](patches/x265-parameter-check.patch) 和 [QSV 码率控制检查补丁](patches/qsv-rate-control.patch)。仅按此顺序接受这些补丁（或其前缀）的完整源码差异，拒绝其他 tracked 修改；重复构建会校验已应用补丁而不再次修改。补丁不改变公开绑定头文件或 ABI。
 **不要用 FFmpeg 8.x，也不要只改原生库文件名**。库主版本为 avcodec 63、avdevice 63、avfilter 12、avformat 63、avutil 61、swresample 7、swscale 10。
 
@@ -31,23 +31,23 @@ Windows 原生构建可使用解包到构建缓存的便携 MSYS2：`FFMPEG_BASH
 
 ```powershell
 # Windows PowerShell：自动构建本机具备工具链的所有目标
-.\Tools\FFmpeg\build.ps1
+.\Tools~\FFmpeg\build.ps1
 # 严格要求全部目标都有工具链：不可构建的目标会返回非零
-.\Tools\FFmpeg\build.ps1 -RequireAll
+.\Tools~\FFmpeg\build.ps1 -RequireAll
 # 只检查环境，不下载或编译
-.\Tools\FFmpeg\build.ps1 -Probe
+.\Tools~\FFmpeg\build.ps1 -Probe
 # 指定目标
-.\Tools\FFmpeg\build.ps1 -Targets win-x64,win-x86,win-arm64,android-arm64,android-armv7 -Jobs 12
+.\Tools~\FFmpeg\build.ps1 -Targets win-x64,win-x86,win-arm64,android-arm64,android-armv7 -Jobs 12
 # WSL 入口；Linux 目标另需下方列出的 pkg-config / VAAPI / DRM 开发依赖
-.\Tools\FFmpeg\build.ps1 -UseWsl -WslDistribution Ubuntu-24.04 -BuildRoot /tmp/majdata-ffmpeg-build
+.\Tools~\FFmpeg\build.ps1 -UseWsl -WslDistribution Ubuntu-24.04 -BuildRoot /tmp/majdata-ffmpeg-build
 ```
 
 ```bash
 # Linux / macOS
-bash Tools/FFmpeg/build.sh
-bash Tools/FFmpeg/build.sh --targets linux-x64,android-arm64,android-armv7 --jobs 12
-bash Tools/FFmpeg/build.sh --targets macos-x64,macos-arm64,ios-arm64,ios-simulator-arm64,ios-simulator-x64
-bash Tools/FFmpeg/build.sh --probe --require-all
+bash Tools~/FFmpeg/build.sh
+bash Tools~/FFmpeg/build.sh --targets linux-x64,android-arm64,android-armv7 --jobs 12
+bash Tools~/FFmpeg/build.sh --targets macos-x64,macos-arm64,ios-arm64,ios-simulator-arm64,ios-simulator-x64
+bash Tools~/FFmpeg/build.sh --probe --require-all
 ```
 
 Windows 的已有 WSL Linux 也可运行同一个 `build.sh`。使用 WSL 时使用 Linux 版工具链和 NDK，不能把 Windows NDK 目录交给 Linux 编译器。
@@ -74,7 +74,7 @@ Windows 的已有 WSL Linux 也可运行同一个 `build.sh`。使用 WSL 时使
 可设置以下环境变量：
 
 - `FFMPEG_BASH`：Windows 上 MSYS2 `usr/bin/bash.exe` 的路径。也会检测项目 `.build/toolchains/msys64`、`C:/msys64`、Git Bash。某些 Windows 安全策略下 Git Bash/MSYS2 反复出现 `child_copy / fork` 错误，应使用已有 WSL；脚本不会修改系统安全策略。
-- `FFMPEG_BUILD_ROOT`：默认 `Tools/FFmpeg/.build`；WSL 建议使用 Linux 文件系统内的专用临时目录以避免 `/mnt/c` 的编译性能损失。PowerShell 的 `-BuildRoot` 会传入对应 Windows/WSL 进程。
+- `FFMPEG_BUILD_ROOT`：默认 `Tools~/FFmpeg/.build`；WSL 建议使用 Linux 文件系统内的专用临时目录以避免 `/mnt/c` 的编译性能损失。PowerShell 的 `-BuildRoot` 会传入对应 Windows/WSL 进程。
 - `FFMPEG_MAKE`：GNU make 命令名，默认 `make`。不要使用 MSVC `nmake`。Windows ARM 汇编构建需要正确处理 POSIX vpath 的 GNU make；不要用原生 `mingw32-make` 的不完整输出替代。
 - `FFMPEG_ENCODER_CMAKE`：编码依赖使用的 CMake 3.x 可执行文件，默认从 PATH 查找 `cmake`；实际路径和版本纳入缓存身份及构建证据。
 - `FFMPEG_COMPILER_RUNTIME_LICENSE_DIR`：可选的编译器运行库声明目录；非 Debian 的 GNU 工具链主机可提供 `GNU-runtime.copyright`（包含 GCC Runtime Library Exception），Windows 目标另提供 `mingw-runtime.copyright`。默认从实际主机包或 LLVM/NDK 工具链读取声明，缺少时明确拒绝交付。
@@ -92,7 +92,7 @@ NDK 使用 [Google 官方下载](https://developer.android.com/ndk/downloads)。
 
 ```bash
 (
-  ffmpeg_cache="$PWD/Tools/FFmpeg/.build"
+  ffmpeg_cache="$PWD/Tools~/FFmpeg/.build"
   ffmpeg_deps="$ffmpeg_cache/toolchains/vaapi-packages/root"
   export FFMPEG_BUILD_ROOT=/tmp/majdata-ffmpeg-vulkan
   export PATH="$ffmpeg_deps/usr/bin:$ffmpeg_cache/toolchains/linux-packages/usr/bin:$PATH"
@@ -100,7 +100,7 @@ NDK 使用 [Google 官方下载](https://developer.android.com/ndk/downloads)。
   export PKG_CONFIG="$ffmpeg_deps/usr/bin/pkg-config"
   export PKG_CONFIG_PATH="$ffmpeg_deps/usr/lib/x86_64-linux-gnu/pkgconfig"
   export PKG_CONFIG_SYSROOT_DIR="$ffmpeg_deps"
-  bash Tools/FFmpeg/build.sh --targets linux-x64 --probe --require-all
+  bash Tools~/FFmpeg/build.sh --targets linux-x64 --probe --require-all
   # 实际重建：将上行的 --probe 替换为 --jobs 12。
 )
 ```
@@ -132,7 +132,7 @@ Linux/Android 默认没有外部 TLS 后端，支持本地文件和 HTTP；HTTPS
 
 Android 同时提供六种 MediaCodec 原生编码入口和上述四种软件编码器。MediaCodec 支持哪些格式取决于设备；入口注册成功不代表设备存在对应硬件编码器。原生调用方应通过 Android `MediaCodecList` 查询硬件组件并显式设置 `codec_name`，避免按 MIME 自动选到系统软件实现。`ndk_codec=1` 使用 NDK，`ndk_codec=0` 使用 JNI（须先用 `av_jni_set_java_vm` 初始化）；CPU 输入支持 YUV420P/NV12，Surface 输入需额外的硬件上下文。
 
-MediaCodec 的 `bitrate_mode=cbr/vbr` 与 `AVCodecContext.bit_rate` 是请求值；固定上游包装器没有检查驱动对模式的最终接受结果，也没有实现 `rc_max_rate` / VBV 上限保证。托管 `FFmpegVideoEncoder` / Camera 录制器在硬件偏好且请求 VBR 时选用 H.264、HEVC、VP9、AV1 的 MediaCodec：要求 Android API 29+，经宿主安装的 `FFmpegMediaCodec.EncoderQuery`（游戏中为读取 `MediaCodecList` 的 `AndroidMediaCodecEncoderQuery`）列出组件，按 `isHardwareAccelerated()`、`isSoftwareOnly()`、非 alias、NV12/YUV420P 输入（优先 NV12）、FFmpeg 实际配置的 16 对齐尺寸与帧率、目标码率范围及请求的 CBR/VBR 模式筛选组件，再以 `codec_name` + `ndk_codec=1` + `bitrate_mode=cbr/vbr` 打开。MediaCodec 只接收目标码率，最大码率不下发也不受保证，`FFmpegVideoEncoder.IsMaximumBitRateEnforced` 为 false，打开日志标注 “not enforced by MediaCodec”。不支持请求码率模式、MPEG4、API 29 以下、未安装查询、无合格组件或打开失败时仍回退至同格式软件编码并公开原因。原生硬件编码的设备回归、复现脚本与限制见 [Android 编码验证](../Tests/Modules/FFmpegValidation/README.md#android-mediacodec-原生硬件编码)。
+MediaCodec 的 `bitrate_mode=cbr/vbr` 与 `AVCodecContext.bit_rate` 是请求值；固定上游包装器没有检查驱动对模式的最终接受结果，也没有实现 `rc_max_rate` / VBV 上限保证。托管 `FFmpegVideoEncoder` / Camera 录制器在硬件偏好且请求 VBR 时选用 H.264、HEVC、VP9、AV1 的 MediaCodec：要求 Android API 29+，经宿主安装的 `FFmpegMediaCodec.EncoderQuery`（游戏中为读取 `MediaCodecList` 的 `AndroidMediaCodecEncoderQuery`）列出组件，按 `isHardwareAccelerated()`、`isSoftwareOnly()`、非 alias、NV12/YUV420P 输入（优先 NV12）、FFmpeg 实际配置的 16 对齐尺寸与帧率、目标码率范围及请求的 CBR/VBR 模式筛选组件，再以 `codec_name` + `ndk_codec=1` + `bitrate_mode=cbr/vbr` 打开。MediaCodec 只接收目标码率，最大码率不下发也不受保证，`FFmpegVideoEncoder.IsMaximumBitRateEnforced` 为 false，打开日志标注 “not enforced by MediaCodec”。不支持请求码率模式、MPEG4、API 29 以下、未安装查询、无合格组件或打开失败时仍回退至同格式软件编码并公开原因。原生硬件编码的设备回归、复现脚本与限制见 [Android 编码验证](../Tests/FFmpegValidation/README.md#android-mediacodec-原生硬件编码)。
 
 编码器选择失败可以在同一格式内回退，不能悄悄把请求的 H.264 改为 MPEG-4。容器也必须支持选择的编码，比如 WebM 不接受 MPEG-4/H.264。
 
@@ -172,11 +172,11 @@ H.264 CBR 使用等目标/最大 VBV、filler 和 MP4 兼容的 VBR HRD 信令�
 
 | 目标 | Unity 插件目录 |
 | --- | --- |
-| Windows x86/x64 | `Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows/x86`、`x86_64` |
-| Linux x64 | `Assets/Plugins/MajdataPlay/FFmpeg/Native/Linux/x86_64` |
-| Android ARMv7/ARM64 | `Assets/Plugins/MajdataPlay/FFmpeg/Native/Android/armeabi-v7a`、`arm64-v8a` |
-| macOS x64/ARM64 | `Assets/Plugins/MajdataPlay/FFmpeg/Native/macOS/x86_64`、`arm64` |
-| iOS device | `Assets/Plugins/MajdataPlay/FFmpeg/Native/iOS` |
+| Windows x86/x64 | `Native/Windows/x86`、`x86_64` |
+| Linux x64 | `Native/Linux/x86_64` |
+| Android ARMv7/ARM64 | `Native/Android/armeabi-v7a`、`arm64-v8a` |
+| macOS x64/ARM64 | `Native/macOS/x86_64`、`arm64` |
+| iOS device | `Native/iOS` |
 | iOS simulator | `.build/artifacts/ios-simulator-*`（不与 device 同时导入） |
 
 每个库有确定性 `.meta`，已有 `.meta` 的 GUID 会保留，关闭 Any Platform，选择具体平台/CPU；只有对应桌面架构可在 Editor 使用。
@@ -187,7 +187,7 @@ macOS x64 库只供 Intel Editor 使用，不进入 macOS Player，macOS Player 
 
 ## Windows ARM64 与并行构建
 
-`win-arm64` 输出到 `Assets/Plugins/MajdataPlay/FFmpeg/Native/Windows/arm64`，包含七个 FFmpeg DLL 和 `FFmpegUnityBridge.dll`。FFmpeg、dav1d、x264、x265、libvpx、libaom 与桥接使用相同 AArch64 Windows 编译器/ABI；私有 codec 与 C++/线程运行库静态链接，不另部署 codec 或 LLVM runtime DLL。dav1d 使用 Windows AArch64 汇编/线程实现；x264 保留 ARM 汇编，x265/libvpx/libaom 使用本节所述的兼容 ARM 配方。
+`win-arm64` 输出到 `Native/Windows/arm64`，包含七个 FFmpeg DLL 和 `FFmpegUnityBridge.dll`。FFmpeg、dav1d、x264、x265、libvpx、libaom 与桥接使用相同 AArch64 Windows 编译器/ABI；私有 codec 与 C++/线程运行库静态链接，不另部署 codec 或 LLVM runtime DLL。dav1d 使用 Windows AArch64 汇编/线程实现；x264 保留 ARM 汇编，x265/libvpx/libaom 使用本节所述的兼容 ARM 配方。
 
 Windows LLVM 配方显式设置目标 `cross-prefix`，让 FFmpeg 使用同架构的 `dlltool` 生成安装所需的导入库；编码依赖继承目标 `STRIP`。Windows 使用 PE 链接器支持的 `--exclude-all-symbols` 并保留 FFmpeg 的 `.def` 公共导出，Linux/Android 继续使用 `--exclude-libs,ALL` 隐藏私有静态库符号。
 
@@ -199,13 +199,13 @@ Unity Windows ARM64 Player importer 使用 `Standalone: Win64` 与 `CPU: ARM64`�
 
 ```powershell
 # Windows 原生：为该目标选择独占缓存
-.\Tools\FFmpeg\build.ps1 -Targets win-arm64 -BuildRoot Tools/FFmpeg/.build/windows-arm64 -RequireAll
+.\Tools~\FFmpeg\build.ps1 -Targets win-arm64 -BuildRoot Tools~/FFmpeg/.build/windows-arm64 -RequireAll
 # MSYS fork/DLL 初始化受本机环境影响时：使用已有 WSL 与 Linux 主机版工具链
-.\Tools\FFmpeg\build.ps1 -UseWsl -WslDistribution Ubuntu-24.04 -Targets win-arm64 -BuildRoot /tmp/majdata-ffmpeg-windows-arm64 -RequireAll -Jobs 8
+.\Tools~\FFmpeg\build.ps1 -UseWsl -WslDistribution Ubuntu-24.04 -Targets win-arm64 -BuildRoot /tmp/majdata-ffmpeg-windows-arm64 -RequireAll -Jobs 8
 # 离线配方回归；不代表 ARM64 DLL 已实际运行
-python -B Tools/Tests/Modules/FFmpegBuildValidation/test_windows_arm64.py
+python -B Tools~/Tests/FFmpegBuildValidation/test_windows_arm64.py
 # 产物源码/架构/导出/导入器验证；无 ARM64 主机时不尝试加载其 DLL
-python Tools/FFmpeg/verify-artifacts.py --targets win-x86,win-x64,win-arm64 --skip-host-load
+python Tools~/FFmpeg/verify-artifacts.py --targets win-x86,win-x64,win-arm64 --skip-host-load
 ```
 
 ## GPU 桥接
@@ -224,9 +224,9 @@ CMake 默认优先 Ninja；没有 Ninja 时 Windows 使用 `mingw32-make` / `Min
 
 本机实际构建结果见 `BUILD-RESULTS.md`，不要把脚本覆盖的平台矩阵当作全部平台已经真机验证。
 使用项目的 native smoke/decode 测试以及 Unity 的 Mono/IL2CPP Player 验证版本、打开、解码、seek 和退出。
-`python Tools/FFmpeg/verify-artifacts.py` 可复查所有已 stage 库的 SHA256、PE/ELF/Mach-O 目标架构、Apple device/simulator 平台标记、Android 16 KiB LOAD 对齐、Linux 运行时依赖及许可哈希，以及当前主机的 FFmpeg ABI 加载。新构建的 manifest 记录 `softwareDecoders`；主机可加载的产物另检查 `avcodec_find_decoder_by_name("libdav1d")`，避免缺失 AV1 软件回退的构建误报成功。导出符号检查不等同于实际视频解码验证。
+`python Tools~/FFmpeg/verify-artifacts.py` 可复查所有已 stage 库的 SHA256、PE/ELF/Mach-O 目标架构、Apple device/simulator 平台标记、Android 16 KiB LOAD 对齐、Linux 运行时依赖及许可哈希，以及当前主机的 FFmpeg ABI 加载。新构建的 manifest 记录 `softwareDecoders`；主机可加载的产物另检查 `avcodec_find_decoder_by_name("libdav1d")`，避免缺失 AV1 软件回退的构建误报成功。导出符号检查不等同于实际视频解码验证。
 包含 `recordingProfile` 的主机产物还检查 `avcodec_find_encoder_by_name()` 和 `av_guess_format()`，防止缺少编码器或封装器；该检查不打开实际设备，也不证明某 GPU 的 CBR/VBR、最大码率或录制集成通过。
-2026-10-05 的隔离 Windows x64 录制构建已通过。独立验证以真实编码文件重新解码，验证 MPEG-4 软件 CBR/VBR、帧顺序/方向，以及 Radeon RX 580 2048SP 的 H.264 AMF CBR/VBR；200,000 bit/s CBR 目标分别测得软件 MPEG-4 199,976 bit/s、AMF H.264 200,000 bit/s。该记录属于原生编码/解码与托管会话验证；Unity Camera、其他平台和其他硬件后端的结果应分别参考 [录制验证记录](../Tests/Modules/FFmpegValidation/RESULTS.md)，不能由此推断通过。
+2026-10-05 的隔离 Windows x64 录制构建已通过。独立验证以真实编码文件重新解码，验证 MPEG-4 软件 CBR/VBR、帧顺序/方向，以及 Radeon RX 580 2048SP 的 H.264 AMF CBR/VBR；200,000 bit/s CBR 目标分别测得软件 MPEG-4 199,976 bit/s、AMF H.264 200,000 bit/s。该记录属于原生编码/解码与托管会话验证；Unity Camera、其他平台和其他硬件后端的结果应分别参考 [录制验证记录](../Tests/FFmpegValidation/RESULTS.md)，不能由此推断通过。
 Linux stage 会附带 `libva.so.2`、`libva-drm.so.2`、`libdrm.so.2` 和对应许可，避免软件播放也因缺少这些直接依赖而无法加载 FFmpeg。厂商 GPU 驱动仍由目标系统提供。使用自定义 sysroot 时，开发文件和运行时库应属于同一套版本；许可默认从 sysroot 的发行版文档查找，也可通过 `FFMPEG_LINUX_RUNTIME_LICENSE_DIR` 提供 `libva.copyright`、`libva-drm.copyright`、`libdrm.copyright`。
 Apple 五个目标的实际构建、原生 Metal/VideoToolbox 测试及当前限制见 [APPLE-RESULTS.md](APPLE-RESULTS.md)。
 macOS 发布需要应用签名/公证；包含上述 GPL 编码器的库以及静态链接程序应按其 GPL 许可要求分发。

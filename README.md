@@ -1,10 +1,12 @@
 # FFmpeg Video Player
 
+> 本仓库 **MajFFmpeg**（工作名，来自 TeamMajdata/MajdataPlay issue #385）是从 MajdataPlay 拆出的 FFmpeg 插件，可作为 Git 子模块放在 Unity 工程的 `Assets/` 下，也可作为 UPM git 包使用；目录、依赖和使用方式见下文「仓库结构与使用方式」，从 MajdataPlay 内置目录迁移的步骤见 [MIGRATION.md](MIGRATION.md)。下文中「MajdataPlay 的 …」路径都指 MajdataPlay 仓库，不在本仓库内。
+
 将 **FFmpeg Video Player** 挂在 GameObject 上，填写 Source，在 Play Mode Inspector 中可以预载、播放、暂停、停止和拖动时间轴。组件只播放视频；音轨由 MajdataPlay 现有音频系统处理。
 
-插件分为播放和可选的录制两部分（见下文「程序集与目录」），都不引用任何 MajdataPlay 程序集。日志、录制文件的创建、自定义渲染管线的相机捕获和 Android MediaCodec 组件查询由宿主安装（见下文「宿主服务」）；MRP 与插件互不引用，由游戏把两者连接起来。本项目绑定的原生 ABI 是 FFmpeg **9.0.1**；请使用 [Tools/FFmpeg](../../../../Tools/FFmpeg) 的构建脚本，不能混用其他主版本的库。Mono / IL2CPP 使用同一套直接 P/Invoke 和带 `MonoPInvokeCallback` 的静态回调。
+插件分为播放和可选的录制两部分（见下文「程序集与目录」），都不引用任何 MajdataPlay 程序集。日志、录制文件的创建、自定义渲染管线的相机捕获和 Android MediaCodec 组件查询由宿主安装（见下文「宿主服务」）；MRP 与插件互不引用，由游戏把两者连接起来。本项目绑定的原生 ABI 是 FFmpeg **9.0.1**；请使用 [Tools~/FFmpeg](Tools~/FFmpeg) 的构建脚本，不能混用其他主版本的库。Mono / IL2CPP 使用同一套直接 P/Invoke 和带 `MonoPInvokeCallback` 的静态回调。
 
-支持的全部软件解码格式、平台硬件解码矩阵及实际 Player 限制见 [当前 FFmpeg 解码格式支持](../../../../Tools/FFmpeg/CODEC-SUPPORT.md)。
+支持的全部软件解码格式、平台硬件解码矩阵及实际 Player 限制见 [当前 FFmpeg 解码格式支持](Tools~/FFmpeg/CODEC-SUPPORT.md)。
 
 ## 程序集与目录
 
@@ -16,7 +18,58 @@
 | `Recording/Editor/` | `MajdataPlay.FFmpeg.Recording.Editor` | `MajdataPlay.FFmpeg.Recording` | capturer Inspector |
 | `Native/` | — | — | 原生库与桥接（播放和录制共用） |
 
-录制依赖播放，播放不依赖录制：只需要播放的项目可以不包含（或删除）整个 `Recording/` 目录，不必再逐个删除编码、捕获文件和着色器。两部分的命名空间相同（`MajdataPlay.FFmpeg`、`MajdataPlay.FFmpeg.Internal`、`MajdataPlay.FFmpeg.Editor`），类型名、脚本 GUID 与序列化数据不随目录变化；使用录制 API 的程序集需要在 asmdef 中额外引用 `MajdataPlay.FFmpeg.Recording`。播放程序集只通过 `InternalsVisibleTo("MajdataPlay.FFmpeg.Recording")` 向录制程序集开放共享的内部成员，不为此公开 API。原生库仍包含编码器；只用播放并不会缩小 `Native/` 的体积。
+录制依赖播放，播放不依赖录制：只需要播放的项目可以不包含整个 `Recording/` 目录（作为子模块使用时用 sparse-checkout 排除，见下文「仓库结构与使用方式」），不必再逐个删除编码、捕获文件和着色器。两部分的命名空间相同（`MajdataPlay.FFmpeg`、`MajdataPlay.FFmpeg.Internal`、`MajdataPlay.FFmpeg.Editor`），类型名、脚本 GUID 与序列化数据不随目录变化；使用录制 API 的程序集需要在 asmdef 中额外引用 `MajdataPlay.FFmpeg.Recording`。播放程序集只通过 `InternalsVisibleTo("MajdataPlay.FFmpeg.Recording")` 向录制程序集开放共享的内部成员，不为此公开 API。原生库仍包含编码器；只用播放并不会缩小 `Native/` 的体积。
+
+## 仓库结构与使用方式
+
+| 路径 | Unity 是否导入 | 内容 |
+| --- | --- | --- |
+| `Runtime/`、`Editor/`、`Recording/`、`Native/` | 是 | 上表的插件程序集与原生库 |
+| `Tests/EditMode`、`Tests/PlayMode` | 是，但只在定义 `UNITY_INCLUDE_TESTS` 时编译 | Unity Test Framework 测试（`MajdataPlay.Tests.FFmpeg`、`MajdataPlay.Tests.FFmpeg.PlayMode`） |
+| `Tools~/FFmpeg` | 否（以 `~` 结尾的目录不导入） | 原生库与 `FFmpegUnityBridge` 的构建脚本、锁文件、补丁和审计记录 |
+| `Tools~/Tests/FFmpegValidation`、`FFmpegArtifactValidation`、`FFmpegBuildValidation` | 否 | .NET 9 验证程序、Python 回归测试、隔离 Unity 工程脚本 |
+| `ThirdParty~/FFmpeg.AutoGen` | 否 | Git 子模块 `TeamMajdata/FFmpeg.AutoGen`，固定在与 `Native/` 同 ABI（FFmpeg 9.0.1）的提交；构建脚本用其中的公开头文件，验证程序编译其中的绑定源码 |
+| `package.json` | 否（只在作为 UPM 包时生效） | UPM 清单 `net.majdata.majffmpeg` |
+
+所有会被 Unity 导入的文件（包括 `package.json`、`LICENSE`、`MIGRATION.md`）都带 `.meta`，放进其他工程时不会生成新文件，GUID 与 MajdataPlay 内置目录时相同。
+
+依赖：Unity 6000.3.17f1；程序集 `FFmpeg.AutoGen`（UPM 包 `net.majdata.ffmpeg-autogen` 9.0.1-unity.2，与 `ThirdParty~/FFmpeg.AutoGen` 相同的提交）；`com.unity.burst`、`com.unity.mathematics`；录制另需 `com.unity.render-pipelines.core`；测试需 `com.unity.test-framework`。
+
+### 作为 Git 子模块（MajdataPlay 的方式）
+
+```bash
+git submodule add https://github.com/TeamMajdata/MajFFmpeg.git Assets/Plugins/MajdataPlay/FFmpeg
+git submodule update --init --recursive
+```
+
+目录位置不影响 GUID，可以放在 `Assets/` 下任意位置。此时 Unity 不读取 `package.json`，宿主工程自己的 `Packages/manifest.json` 需要提供 `FFmpeg.AutoGen`，可以直接使用本仓库固定的那份：`"net.majdata.ffmpeg-autogen": "file:../Assets/Plugins/MajdataPlay/FFmpeg/ThirdParty~/FFmpeg.AutoGen/Unity"`。
+
+不需要的部分用子模块的 sparse-checkout 排除（只影响工作区，不改本仓库，也不会让子模块显示为已修改）：
+
+```bash
+cd Assets/Plugins/MajdataPlay/FFmpeg
+# 只播放：去掉录制；测试程序集也引用录制，需要一起去掉
+git sparse-checkout set --no-cone '/*' '!/Recording/' '!/Recording.meta' '!/Tests/' '!/Tests.meta'
+# 不发布的平台，例如 iOS 与 Linux（保留 Editor 所在平台的库，否则 Editor 内无法播放）
+git sparse-checkout add '!/Native/iOS/' '!/Native/iOS.meta' '!/Native/Linux/' '!/Native/Linux.meta'
+```
+
+sparse-checkout 不减少下载量：克隆仍会取得全部平台的历史二进制（见 [MIGRATION.md](MIGRATION.md)「原生库体积」）。
+
+### 作为 UPM git 包
+
+```json
+"net.majdata.majffmpeg": "https://github.com/TeamMajdata/MajFFmpeg.git#<tag>",
+"net.majdata.ffmpeg-autogen": "https://github.com/TeamMajdata/FFmpeg.AutoGen.git?path=/Unity#51afb07b99dfb2ffea5b8ff2112f7e3434cb7e74"
+```
+
+UPM 不解析包内的 git 依赖，所以 `net.majdata.ffmpeg-autogen` 必须由工程清单直接列出（`package.json` 中的版本号只是声明）。这种方式总是包含录制和全部平台的原生库；测试只在工程清单的 `testables` 列出本包时编译。
+
+### 在本仓库运行验证
+
+- 托管检查：`dotnet run --project Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj`（单独克隆时加 `-p:UnityScriptAssemblies=<已导入的工程>/Library/ScriptAssemblies`，详见该目录 README）。
+- 构建与原生审计：`python3 -B -m unittest discover -s Tools~/Tests/FFmpegArtifactValidation`、`python3 -B Tools~/Tests/FFmpegBuildValidation/test_*.py`、`python3 -B Tools~/FFmpeg/verify-artifacts.py`。
+- Unity 测试需要一个宿主工程：在包含本仓库的工程的 Test Runner 中运行上述两个测试程序集；MajdataPlay 中可用其 `Tools/Tests/Run-UnityTests.ps1 -AssemblyNames "MajdataPlay.Tests.FFmpeg;MajdataPlay.Tests.FFmpeg.PlayMode"`。
 
 ## 使用
 
@@ -87,9 +140,9 @@ Windows 三种渲染 API 优先使用与 Unity 同适配器的独立 D3D11VA 设
 
 解码与纹理偏好在下一次打开媒体时应用，修改设置不会重标记或中断当前会话。Inspector 的 Preferred Decoder Type 提供 Software/Hardware 选择，旧场景序列化的硬件偏好保持兼容。
 
-AV1 软件解码使用构建时静态链接的 `libdav1d`（也兼容包含 `libaom-av1` 的同 ABI 构建）；硬件路径单独选择 FFmpeg 的 `av1` 或 Android 的 `av1_mediacodec`。FFmpeg 内置 `av1` 本身不能执行软件解码，不能把成功打开它视为软件回退成功。旧原生库未包含这些软件解码器时，会明确提示重建；仅更新 C# 代码无法补齐 AV1 解码能力。按 `Tools/FFmpeg` 重建对应平台库后，重启已加载旧库的 Unity Editor / Player。
+AV1 软件解码使用构建时静态链接的 `libdav1d`（也兼容包含 `libaom-av1` 的同 ABI 构建）；硬件路径单独选择 FFmpeg 的 `av1` 或 Android 的 `av1_mediacodec`。FFmpeg 内置 `av1` 本身不能执行软件解码，不能把成功打开它视为软件回退成功。旧原生库未包含这些软件解码器时，会明确提示重建；仅更新 C# 代码无法补齐 AV1 解码能力。按 `Tools~/FFmpeg` 重建对应平台库后，重启已加载旧库的 Unity Editor / Player。
 
-项目原生库的 AV1 8-bit / 10-bit 软件路径覆盖 Windows x86/x64、Linux x64、Android ARMv7/ARM64、macOS x64/ARM64 和 iOS ARM64；构建脚本也支持 iOS 模拟器 ARM64/x64。10-bit 解码后仍通过现有 RGBA32 软件上传路径显示，不代表 HDR 输出或完整保留 10-bit 显示精度。各目标的实际运行范围见 [验证记录](../../../../Tools/Tests/Modules/FFmpegValidation/RESULTS.md)。
+项目原生库的 AV1 8-bit / 10-bit 软件路径覆盖 Windows x86/x64、Linux x64、Android ARMv7/ARM64、macOS x64/ARM64 和 iOS ARM64；构建脚本也支持 iOS 模拟器 ARM64/x64。10-bit 解码后仍通过现有 RGBA32 软件上传路径显示，不代表 HDR 输出或完整保留 10-bit 显示精度。各目标的实际运行范围见 [验证记录](Tools~/Tests/FFmpegValidation/RESULTS.md)。
 
 ## 日志与性能记录
 
@@ -97,7 +150,7 @@ AV1 软件解码使用构建时静态链接的 `libdav1d`（也兼容包含 `lib
 
 插件不依赖项目的日志程序集。日志级别是 `FFmpegLogLevel`（`Debug`、`Info`、`Warning`、`Error`），宿主实现 `IFFmpegLogSink.Log(FFmpegLogLevel level, string message)` 并赋给 `FFmpegLog.Sink` 来接收日志；该属性可在任意线程读写，赋值 `null` 恢复默认 sink。默认 sink 写入 Unity logger（tag `FFmpeg`；`Debug`/`Info` 为 `LogType.Log`），因此单独使用插件时无需任何设置。sink 会在主线程及解码、编码、混流工作线程上被调用，必须线程安全、尽快返回且不抛异常。
 
-MajdataPlay 在 `Assets/Scripts/Misc/Diagnostics/MajDebugFFmpegLogSink.cs` 中安装自己的 sink（`SubsystemRegistration` 时及每次 Editor 域重载后），把日志按相同级别以 tag `FFmpeg` 写入 `MajDebug`；日志落盘与过滤沿用项目的 `MajDebug.SetLogWriter` / `MinLogLevel` 配置。
+MajdataPlay 在其仓库的 `Assets/Scripts/Misc/Diagnostics/MajDebugFFmpegLogSink.cs` 中安装自己的 sink（`SubsystemRegistration` 时及每次 Editor 域重载后），把日志按相同级别以 tag `FFmpeg` 写入 `MajDebug`；日志落盘与过滤沿用项目的 `MajDebug.SetLogWriter` / `MinLogLevel` 配置。
 
 设备描述区分 Unity 渲染 GPU 和解码设备：共享路径会注明是否匹配 Unity，独立硬件解码设备标为 FFmpeg/系统默认设备，不能将渲染 GPU 型号当成已查询到的独立解码设备型号。Android 的 `h264_mediacodec` 等名称是 FFmpeg 包装器名称；厂商 OMX/C2 组件名未通过其公共 API 暴露。`DecoderType=Hardware` 表示正在使用平台硬件解码后端；VideoToolbox 对 HEVC/ProRes 等编码允许系统内部选择实现，不能仅据后端类型断言所有编码都在物理硬件上执行。
 
@@ -107,7 +160,7 @@ MajdataPlay 在 `Assets/Scripts/Misc/Diagnostics/MajDebugFFmpegLogSink.cs` 中�
 
 播放器会话按队列容量加 2 预分配呈现帧容器，供工作线程、队列和主线程流转；帧释放原生资源后归还本会话。稳定解码、RGBA 转换和呈现使用复用容器，`EAGAIN` 比较不装箱，Android 图像释放委托只在建立硬件会话时创建。这里的无分配指预热后的托管 GC 分配；FFmpeg 原生帧引用、像素缓冲区及驱动内部仍按各自生命周期分配和释放。
 
-CPU RGBA 上传路径按 `DecoderOptions.ConversionThreadCount`（默认在逻辑处理器不超过 4 个时为 1，否则为 `clamp(处理器数 - 2, 1, 4)`）让 libswscale 按 slice 多线程转换，并把垂直翻转或旋转复制分成 16 行对齐的行带交给按需创建的后台线程；这些线程不调用 Unity API，预热后不产生托管分配。翻转/旋转复制是 Burst 编译的 `VideoPixelKernels.CopyRgbaLines`（180° 按 4 像素向量反转，90°/270° 在 32×32 块内按 4×4 向量转置）；Burst 未启用或 Editor 尚在异步编译时运行同一份托管代码，结果逐像素相同。验证方法见 [多线程 RGBA 转换](../../../../Tools/Tests/Modules/FFmpegValidation/README.md#多线程-rgba-转换)。
+CPU RGBA 上传路径按 `DecoderOptions.ConversionThreadCount`（默认在逻辑处理器不超过 4 个时为 1，否则为 `clamp(处理器数 - 2, 1, 4)`）让 libswscale 按 slice 多线程转换，并把垂直翻转或旋转复制分成 16 行对齐的行带交给按需创建的后台线程；这些线程不调用 Unity API，预热后不产生托管分配。翻转/旋转复制是 Burst 编译的 `VideoPixelKernels.CopyRgbaLines`（180° 按 4 像素向量反转，90°/270° 在 32×32 块内按 4×4 向量转置）；Burst 未启用或 Editor 尚在异步编译时运行同一份托管代码，结果逐像素相同。验证方法见 [多线程 RGBA 转换](Tools~/Tests/FFmpegValidation/README.md#多线程-rgba-转换)。
 
 公开 `FFmpegVideoDecoder` 构造器与 `DecodedVideoFrame.CopyToSoftware()` 保留独立帧对象的所有权语义，返回对象仍会分配。内部复用帧不通过播放器事件暴露，避免已释放的外部旧引用影响后来租用的帧。打开、seek 日志、回退、纹理重建及调用方事件处理器不在稳定逐帧零 GC 范围内。
 
@@ -139,7 +192,7 @@ Linux 路径按 Vulkan 物理设备的 DRM render node 创建 VAAPI 解码设备
 
 Android GPU 路径需要 API 26+、Vulkan 1.1 与 AHardwareBuffer/外部同步/YCbCr 采样能力。通过 JNI MediaCodec 的硬件 codec 选择器输出到 PRIVATE AImageReader，导入 AHardwareBuffer 和 acquire fence；帧被 GPU 使用完后才归还 reader。API 23–25 仍可加载 FFmpeg，并可尝试 MediaCodec ByteBuffer 加 CPU 上传，但不能开启 AHardwareBuffer 共享。首版 GPU 转换支持 SDR BT.601/709，HDR 不做隐式错误转换。APK 内输入文件需先提取；这只复制编码后的文件，不是解码像素回读。
 
-原生互操作代码在 [Tools/FFmpeg/Native](../../../../Tools/FFmpeg/Native)，附有 Unity `PluginAPI` 和 Vulkan 头文件及许可。平台编译与实际设备验证范围见下方测试结果；尤其 Android/Linux Vulkan 的设备兼容性不能由交叉编译结果代替。另见 [Unity 外部纹理文档](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/Texture2D.CreateExternalTexture.html) 和 [FFmpeg 硬件帧接口](https://ffmpeg.org/doxygen/trunk/hwcontext_8h.html)。
+原生互操作代码在 [Tools~/FFmpeg/Native](Tools~/FFmpeg/Native)，附有 Unity `PluginAPI` 和 Vulkan 头文件及许可。平台编译与实际设备验证范围见下方测试结果；尤其 Android/Linux Vulkan 的设备兼容性不能由交叉编译结果代替。另见 [Unity 外部纹理文档](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/Texture2D.CreateExternalTexture.html) 和 [FFmpeg 硬件帧接口](https://ffmpeg.org/doxygen/trunk/hwcontext_8h.html)。
 
 ## 平台与输入边界
 
@@ -161,7 +214,7 @@ Android Player 在主线程的 Prepare 和重新创建回退会话时初始化 n
 
 **APK/JAR StreamingAssets 的边界不变**：`jar:file://...!/assets/...` 不是 SAF URI，也不是普通本地路径，仍需先通过 UnityWebRequest 提取编码文件再打开。托管归一化、Editor 初始化 guard 与 Windows 协议检查不调用 Android JNI；Android 两 ABI 的配置/二进制静态证据也不能替代设备验收。
 
-2026-10-12 已在 **Mi MIX 2S / Android 15 API 35 / Unity 6000.3.17f1 / IL2CPP ARM64 / ARMv7** 的隔离 Player 中验证真实 SAF/native content：**两个 ABI 各 39 assertions PASS**，包含未经硬件 warm-up 的软件 `h264`、硬件 `h264_mediacodec` + CPU RGBA 上传、播放/暂停、前后 seek、近 EOF loop、Stop/Close，以及持久化读取授权的进程重启复用。运行时 `avio_enum_protocols(input)` 实测包含 `content`；实际输入可 seek。这项结果不代表主游戏场景、所有 provider、不可 seek/云端输入、授权撤销、阻塞取消或 GPU 原生纹理共享均已通过；完整实机结果与复现命令另记于 `Tools/Tests/Modules/FFmpegValidation/RESULTS.md` 和相邻 README。
+2026-10-12 已在 **Mi MIX 2S / Android 15 API 35 / Unity 6000.3.17f1 / IL2CPP ARM64 / ARMv7** 的隔离 Player 中验证真实 SAF/native content：**两个 ABI 各 39 assertions PASS**，包含未经硬件 warm-up 的软件 `h264`、硬件 `h264_mediacodec` + CPU RGBA 上传、播放/暂停、前后 seek、近 EOF loop、Stop/Close，以及持久化读取授权的进程重启复用。运行时 `avio_enum_protocols(input)` 实测包含 `content`；实际输入可 seek。这项结果不代表主游戏场景、所有 provider、不可 seek/云端输入、授权撤销、阻塞取消或 GPU 原生纹理共享均已通过；完整实机结果与复现命令另记于 `Tools~/Tests/FFmpegValidation/RESULTS.md` 和相邻 README。
 
 ## Camera 录制
 
@@ -231,7 +284,7 @@ CBR 设置目标码率以及相同的 min/max；VBR 使用独立目标和最大�
 
 Android API 29+ 的 MediaCodec 硬件录制会通过宿主安装的 `FFmpegMediaCodec.EncoderQuery` 查询请求的 CBR/VBR 模式、尺寸、帧率、码率范围和 CPU 输入格式，并以实际硬件组件名打开。未安装查询时与没有可用组件一样回退至同格式软件编码，`HardwareFallbackReason` 与警告日志注明缺少该查询。CBR 选择驱动的恒定码率算法，不要求编码器插入 filler 填满目标；两种模式均不保证最大码率或 VBV 上限，`IsMaximumBitRateEnforced` 为 false。设备不支持所请求的模式时，回退至同格式软件编码并记录具体原因。
 
-各平台构建配置包含 `libx264`（H.264）、`libx265`（HEVC/H.265）、`libvpx-vp9`（VP9）、`libaom-av1`（AV1）和 MPEG-4 Part 2 软件编码，以及录制 muxer；均支持选择 CBR/VBR。H.264 CBR 可以写入 MP4，x265 打开时检查参数是否被接受。构建配置、依赖许可及 NVENC/AMF/VAAPI/VideoToolbox 条件见 [Tools/FFmpeg](../../../../Tools/FFmpeg/README.md)。启用 x264/x265 后，FFmpeg 产物使用 GPLv3 或后续版本许可。历史播放专用或仅 MPEG4 的原生库仍需要替换，并重启已加载旧库的 Editor/Player。AMF 必须包含构建脚本应用的码率检查补丁，x265 必须包含参数检查补丁：原生配置中的能力标记必须匹配当前补丁；旧未检查的实现会明确拒绝。
+各平台构建配置包含 `libx264`（H.264）、`libx265`（HEVC/H.265）、`libvpx-vp9`（VP9）、`libaom-av1`（AV1）和 MPEG-4 Part 2 软件编码，以及录制 muxer；均支持选择 CBR/VBR。H.264 CBR 可以写入 MP4，x265 打开时检查参数是否被接受。构建配置、依赖许可及 NVENC/AMF/VAAPI/VideoToolbox 条件见 [Tools~/FFmpeg](Tools~/FFmpeg/README.md)。启用 x264/x265 后，FFmpeg 产物使用 GPLv3 或后续版本许可。历史播放专用或仅 MPEG4 的原生库仍需要替换，并重启已加载旧库的 Editor/Player。AMF 必须包含构建脚本应用的码率检查补丁，x265 必须包含参数检查补丁：原生配置中的能力标记必须匹配当前补丁；旧未检查的实现会明确拒绝。
 
 iOS Player 的固定 VideoToolbox 包装器不能检查硬件独占选择，硬件偏好会明确回退到同格式软件编码并设置 `HardwareFallbackReason`，避免把系统选择结果误报为硬件。macOS 的 H.264 VideoToolbox 仍可强制硬件。
 
@@ -243,7 +296,7 @@ iOS Player 的固定 VideoToolbox 包装器不能检查硬件独占选择，硬�
 
 插件不知道宿主的存储层、渲染管线或 Android Java 包装器；宿主在使用插件前安装以下服务，与 `FFmpegLog.Sink` 一样，适合在 `RuntimeInitializeLoadType.SubsystemRegistration` 的 `[RuntimeInitializeOnLoadMethod]`（Editor 下再加 `[InitializeOnLoadMethod]`）中安装。
 
-| 服务 | 未安装时 | MajdataPlay 的实现（`Assets/Scripts/Misc/Recording`） |
+| 服务 | 未安装时 | MajdataPlay 的实现（MajdataPlay 仓库的 `Assets/Scripts/Misc/Recording`） |
 | --- | --- | --- |
 | `FFmpegOutputFiles.Opener`（`IFFmpegOutputFileOpener.OpenWrite(path)`）：创建新文件，不得覆盖已有文件，返回可写、可 seek、交给编码器持有的流；在编码线程调用，必须线程安全 | 按路径录制的 `FFmpegVideoEncoder.Open(path, token)` 和 `FFmpegCameraCapturer.StartRecordingAsync` 以 `InvalidOperationException` 失败；插件不会退回自己打开文件。可改用 `Open(path, opener, token)` 按次传入 | `FileSystemFFmpegOutputFileOpener`，经 `MajdataPlay.IO.Storage` 的 `File.OpenWrite` 创建文件 |
 | `FFmpegCaptureBridges.Register(IFFmpegCaptureBridge)`：`Supports(pipeline)` 决定是否负责当前 SRP，`AddCaptureAction` / `RemoveCaptureAction` 在主线程调用，移除须接受已销毁相机的原引用 | URP/HDRP 等 SRP 使用 Core RP 的 `CameraCaptureBridge`；Built-in 使用 post-render 回调 | `MajRenderPipelineFFmpegCaptureBridge`，`MajRenderPipelineAsset` 激活时转发到 MRP 的 `MajCameraCaptureBridge` |
@@ -269,14 +322,14 @@ sealed class FileStreamOutputOpener : IFFmpegOutputFileOpener
 
 `FFmpegCameraCapturer` 只录视频。需要音轨时使用 `FFmpegMediaMuxer.Mux(videoPath, pcm, sampleRate, channels, output, container, audioDelay, token)`：它把已完成的视频文件（如 capturer 写出的 `.mkv`）的首个视频流按包复制（不重新编码），并把交错 32-bit float PCM 作为音轨，按时间戳交错写入 `MediaContainerFormat.MP4` 或 `Matroska`。音轨时间原点与视频原点一致；`audioDelay`（0 至 60 秒，默认 0）表示 PCM 首帧在视频时间轴上的播放时刻，以音轨开头的静音实现，因此不依赖播放器是否遵守音轨 edit list。PCM 为空时输出纯视频。输出流由调用方持有，必须可写且可 seek。
 
-音频编码优先使用 FFmpeg 内置 `aac` encoder（码率 96 kbit/s × 声道数）；加载的原生库没有 AAC encoder 时回退为未压缩 `pcm_s16le`，容器不接受 PCM 时抛出 `NotSupportedException`。2026-10-05 的原生库未启用任何音频 encoder，需按 [Tools/FFmpeg](../../../../Tools/FFmpeg/README.md) 的当前配置重建后才有 AAC。`MajdataPlay.Recording.FFmpegRecorder` 组合 capturer 与 `AudioManager.CreateAudioRecorder()` 返回的 Bass 最终输出录音器；目前游戏设置菜单仍只使用 OBS，尚未自动调用它。录音 DSP 在设备播放之前取得混音，因此 `IAudioRecorder.PlaybackDelay` 记录首个采集块相对 `Start` 的等待与实测输出延迟（BassSimple 用同设备的静音无缓冲流比较渲染/播放位置，WASAPI 读取 BASSWASAPI 已缓冲数据，ASIO 使用驱动报告的输出延迟），`FFmpegRecorder` 混流时按该值延后音轨，使录像中的声音与玩家实际听到的时刻一致。
+音频编码优先使用 FFmpeg 内置 `aac` encoder（码率 96 kbit/s × 声道数）；加载的原生库没有 AAC encoder 时回退为未压缩 `pcm_s16le`，容器不接受 PCM 时抛出 `NotSupportedException`。2026-10-05 的原生库未启用任何音频 encoder，需按 [Tools~/FFmpeg](Tools~/FFmpeg/README.md) 的当前配置重建后才有 AAC。`MajdataPlay.Recording.FFmpegRecorder` 组合 capturer 与 `AudioManager.CreateAudioRecorder()` 返回的 Bass 最终输出录音器；目前游戏设置菜单仍只使用 OBS，尚未自动调用它。录音 DSP 在设备播放之前取得混音，因此 `IAudioRecorder.PlaybackDelay` 记录首个采集块相对 `Start` 的等待与实测输出延迟（BassSimple 用同设备的静音无缓冲流比较渲染/播放位置，WASAPI 读取 BASSWASAPI 已缓冲数据，ASIO 使用驱动报告的输出延迟），`FFmpegRecorder` 混流时按该值延后音轨，使录像中的声音与玩家实际听到的时刻一致。
 
-`FFmpegRecorder` 的 PCM drain 使用单层后台任务，读写失败会被观察，并触发音视频一起停止、等待各自收尾。只有成功输出后才删除临时视频和 PCM；混流、转移或收尾失败时，保留尚未成功转移的源文件，并在日志中记录恢复路径。托管收尾回归可运行 `dotnet run --project Tools/Tests/Modules/RecorderLifecycleValidation/RecorderLifecycleValidation.csproj -c Release`；这不代替实际音视频录制验证。
+`FFmpegRecorder` 的 PCM drain 使用单层后台任务，读写失败会被观察，并触发音视频一起停止、等待各自收尾。只有成功输出后才删除临时视频和 PCM；混流、转移或收尾失败时，保留尚未成功转移的源文件，并在日志中记录恢复路径。托管收尾回归可在 MajdataPlay 仓库运行 `dotnet run --project Tools/Tests/Modules/RecorderLifecycleValidation/RecorderLifecycleValidation.csproj -c Release`；这不代替实际音视频录制验证。
 
 录制程序集引用已在项目内使用的 `Unity.RenderPipelines.Core.Runtime`，用于 URP 正确的最终 Camera 颜色捕获通道；播放程序集不引用它。没有新增或升级 Package Manager 包。
 
 ## 验证
 
-[Tools/Tests/Modules/FFmpegValidation](../../../../Tools/Tests/Modules/FFmpegValidation) 包含真实 FFmpeg 解码/seek/EOF/取消/有界队列测试，以及隔离 Unity Player 验证脚本；它只编译插件、FFmpeg.AutoGen 和 Unity，自己安装日志 sink 与输出文件 opener。游戏的适配器（MajDebug sink、存储层 opener、MRP 捕获桥、Android MediaCodec 查询）在 [Tools/Tests/Modules/FFmpegGameValidation](../../../../Tools/Tests/Modules/FFmpegGameValidation) 验证。
+[Tools~/Tests/FFmpegValidation](Tools~/Tests/FFmpegValidation) 包含真实 FFmpeg 解码/seek/EOF/取消/有界队列测试，以及隔离 Unity Player 验证脚本；它只编译插件、FFmpeg.AutoGen 和 Unity，自己安装日志 sink 与输出文件 opener。游戏的适配器（MajDebug sink、存储层 opener、MRP 捕获桥、Android MediaCodec 查询）在 MajdataPlay 仓库的 `Tools/Tests/Modules/FFmpegGameValidation` 验证。
 
-Unity Test Framework 测试位于 `Assets/Tests/EditMode/Plugins/FFmpeg`（`MajdataPlay.Tests.FFmpeg`）和 `Assets/Tests/PlayMode/Plugins/FFmpeg`（`MajdataPlay.Tests.FFmpeg.PlayMode`），只引用插件的四个程序集、`FFmpeg.AutoGen`、`Unity.Burst`、Unity Test Framework 与 NUnit。它们不依赖同一 Editor 中的宿主：需要按路径创建文件或记录日志的测试在 SetUp 中通过 `FFmpegTestHost` 安装自己的 opener（`FileStream`，不覆盖已有文件）和可选的日志 sink，在 TearDown 恢复之前的值；对象跟踪、临时目录和私有成员反射也使用测试程序集自带的 `FFmpegTestObjects`、`FFmpegTestDirectory`、`FFmpegTestReflection`。播放测试用录制 API 生成测试媒体，因此这两个测试程序集需要录制程序集；只用播放的项目不包含它们。游戏与插件的集成（MajDebug 转发、`FileSystem` opener、MRP 捕获桥与 MRP 主屏录制、Android 查询）由 `Assets/Tests/EditMode/Game` 与 `Assets/Tests/PlayMode/Game` 测试。构建成功、Player 启动成功、纹理互操作通过是不同验收项；实际结果见 [RESULTS.md](../../../../Tools/Tests/Modules/FFmpegValidation/RESULTS.md)。其他 OS 和移动设备的图形/驱动行为需要在目标设备复验。
+Unity Test Framework 测试位于 `Tests/EditMode`（`MajdataPlay.Tests.FFmpeg`）和 `Tests/PlayMode`（`MajdataPlay.Tests.FFmpeg.PlayMode`），只引用插件的四个程序集、`FFmpeg.AutoGen`、`Unity.Burst`、Unity Test Framework 与 NUnit。它们不依赖同一 Editor 中的宿主：需要按路径创建文件或记录日志的测试在 SetUp 中通过 `FFmpegTestHost` 安装自己的 opener（`FileStream`，不覆盖已有文件）和可选的日志 sink，在 TearDown 恢复之前的值；对象跟踪、临时目录和私有成员反射也使用测试程序集自带的 `FFmpegTestObjects`、`FFmpegTestDirectory`、`FFmpegTestReflection`。播放测试用录制 API 生成测试媒体，因此这两个测试程序集需要录制程序集；只用播放的项目不包含它们。游戏与插件的集成（MajDebug 转发、`FileSystem` opener、MRP 捕获桥与 MRP 主屏录制、Android 查询）由 MajdataPlay 仓库的 `Assets/Tests/EditMode/Game` 与 `Assets/Tests/PlayMode/Game` 测试。构建成功、Player 启动成功、纹理互操作通过是不同验收项；实际结果见 [RESULTS.md](Tools~/Tests/FFmpegValidation/RESULTS.md)。其他 OS 和移动设备的图形/驱动行为需要在目标设备复验。

@@ -7,18 +7,18 @@ param(
     [ValidateRange(30, 900)][int] $TimeoutSeconds = 300
 )
 $ErrorActionPreference = 'Stop'
-$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../..')).Path
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
 $android = Join-Path $UnityEditor 'Data/PlaybackEngines/AndroidPlayer'
 $ndk = Join-Path $android 'NDK'
 $sdk = Join-Path $android 'SDK'
 $javac = Join-Path $android 'OpenJDK/bin/javac.exe'
 $java = Join-Path $android 'OpenJDK/bin/java.exe'
-$headers = Join-Path $root 'ThirdParty/FFmpeg.AutoGen/FFmpeg/include'
+$headers = Join-Path $root 'ThirdParty~/FFmpeg.AutoGen/FFmpeg/include'
 $abi = if ($Architecture -eq 'arm64') { 'arm64-v8a' } else { 'armeabi-v7a' }
 $triple = if ($Architecture -eq 'arm64') { 'aarch64-linux-android23' } else { 'armv7a-linux-androideabi23' }
 $process = if ($Architecture -eq 'arm64') { '/system/bin/app_process64' } else { '/system/bin/app_process32' }
 $clang = Join-Path $ndk 'toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe'
-$native = Join-Path $root "Assets/Plugins/MajdataPlay/FFmpeg/Native/Android/$abi"
+$native = Join-Path $root "Native/Android/$abi"
 $androidJar = Get-ChildItem (Join-Path $sdk 'platforms') -Directory |
     Where-Object { $_.Name -match '^android-(\d+)$' } |
     Sort-Object { [int]($_.Name -replace '^android-', '') } -Descending |
