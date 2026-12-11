@@ -15,4 +15,5 @@ Native/**/*.dylib filter=lfs diff=lfs merge=lfs -text
 Native/**/*.a filter=lfs diff=lfs merge=lfs -text
 Native/**/*.so filter=lfs diff=lfs merge=lfs -text
 Native/**/*.so.* filter=lfs diff=lfs merge=lfs -text
-*.meta !text -filter -merge -diff
+# Unity metas of versioned Linux libraries (libavcodec.so.63.meta) match *.so.* above but are ordinary text files.
+Native/**/*.meta !filter !diff !merge text=auto
