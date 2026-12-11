@@ -232,12 +232,14 @@ if (-not $SkipBuild) {
     Copy-Item -LiteralPath (Join-Path $hostRoot 'Assets/csc.rsp') -Destination (Join-Path $project 'Assets/csc.rsp') -Force
     # Replace rather than merge the plugin sources, so that files removed from the
     # repository do not linger in a reused isolated project.
-    foreach ($pluginFolder in @('Runtime', 'Editor', 'Recording')) {
+    foreach ($pluginFolder in @('Runtime', 'Editor', 'Recording', 'AutoGen')) {
         $stalePlugin = Join-Path $project "Assets/Plugins/FFmpeg/$pluginFolder"
         if (Test-Path -LiteralPath $stalePlugin) { Remove-Item -LiteralPath $stalePlugin -Recurse -Force }
     }
     Copy-Item -LiteralPath (Join-Path $plugin 'Runtime') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
     Copy-Item -LiteralPath (Join-Path $plugin 'Editor') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
+    # The FFmpeg.AutoGen bindings are part of the plugin (AutoGen/), not a separate package.
+    Copy-Item -LiteralPath (Join-Path $plugin 'AutoGen') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
     # The optional recording assembly (MajdataPlay.FFmpeg.Recording and its Inspector), which the camera and encoder smokes use.
     Copy-Item -LiteralPath (Join-Path $plugin 'Recording') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
     if (Test-Path -LiteralPath (Join-Path $plugin 'Shaders')) {
@@ -301,8 +303,7 @@ if (-not $SkipBuild) {
     # End-of-phase worker diagnostics are accessed by reflection in the isolated
     # performance harness. Preserve their metadata with High managed stripping.
     [IO.File]::WriteAllText((Join-Path $project 'Assets/Smoke/link.xml'), '<linker><assembly fullname="MajdataPlay.FFmpeg"><type fullname="MajdataPlay.FFmpeg.Internal.VideoDecodeSession" preserve="all" /><type fullname="MajdataPlay.FFmpeg.FFmpegVideoPlayer" preserve="all" /></assembly><assembly fullname="MajdataPlay.FFmpeg.Recording"><type fullname="MajdataPlay.FFmpeg.FFmpegVideoEncoder" preserve="all" /></assembly></linker>', $utf8)
-    $package = (Join-Path $plugin 'ThirdParty~/FFmpeg.AutoGen/Unity') -replace '\\', '/'
-    Write-Json (Join-Path $project 'Packages/manifest.json') @{ dependencies = @{ 'net.majdata.ffmpeg-autogen' = "file:$package"; 'com.unity.render-pipelines.universal' = '17.3.0'; 'com.unity.ugui' = '2.0.0'; 'com.unity.modules.ui' = '1.0.0'; 'com.unity.modules.imageconversion' = '1.0.0'; 'com.unity.modules.androidjni' = '1.0.0'; 'com.unity.modules.unitywebrequest' = '1.0.0' } }
+    Write-Json (Join-Path $project 'Packages/manifest.json') @{ dependencies = @{ 'com.unity.render-pipelines.universal' = '17.3.0'; 'com.unity.ugui' = '2.0.0'; 'com.unity.modules.ui' = '1.0.0'; 'com.unity.modules.imageconversion' = '1.0.0'; 'com.unity.modules.androidjni' = '1.0.0'; 'com.unity.modules.unitywebrequest' = '1.0.0' } }
     Write-Json (Join-Path $project 'Assets/Smoke/FFmpeg.Player.Smoke.asmdef') @{ name = 'FFmpeg.Player.Smoke'; references = @('MajdataPlay.FFmpeg', 'MajdataPlay.FFmpeg.Recording', 'MajdataPlay.Platform.Android', 'FFmpeg.AutoGen', 'Unity.RenderPipelines.Core.Runtime', 'Unity.RenderPipelines.Universal.Runtime'); allowUnsafeCode = $true }
     Write-Json (Join-Path $project 'Assets/Editor/FFmpeg.Player.Smoke.Editor.asmdef') @{ name = 'FFmpeg.Player.Smoke.Editor'; references = @('FFmpeg.Player.Smoke', 'MajdataPlay.FFmpeg', 'MajdataPlay.FFmpeg.Recording', 'Unity.RenderPipelines.Core.Runtime', 'Unity.RenderPipelines.Universal.Runtime'); includePlatforms = @('Editor') }
     [IO.File]::WriteAllText((Join-Path $project 'ProjectSettings/ProjectVersion.txt'), "m_EditorVersion: 6000.3.17f1`n", $utf8)

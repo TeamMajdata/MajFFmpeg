@@ -19,12 +19,14 @@ if (-not (Test-Path -LiteralPath $version) -or (Get-Content -LiteralPath $versio
 }
 # Replace rather than merge the plugin sources, so that files removed from the
 # repository do not linger in the reused isolated project.
-foreach ($pluginFolder in @('Runtime', 'Editor', 'Recording')) {
+foreach ($pluginFolder in @('Runtime', 'Editor', 'Recording', 'AutoGen')) {
     $stalePlugin = Join-Path $project "Assets/Plugins/FFmpeg/$pluginFolder"
     if (Test-Path -LiteralPath $stalePlugin) { Remove-Item -LiteralPath $stalePlugin -Recurse -Force }
 }
 Copy-Item -LiteralPath (Join-Path $repo 'Runtime') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $repo 'Editor') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
+# The FFmpeg.AutoGen bindings are part of the plugin (AutoGen/), not a separate package.
+Copy-Item -LiteralPath (Join-Path $repo 'AutoGen') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
 # The capturer and its Inspector are in the optional recording assembly.
 Copy-Item -LiteralPath (Join-Path $repo 'Recording') -Destination (Join-Path $project 'Assets/Plugins/FFmpeg') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'UnityCameraEditorSmoke.cs') -Destination (Join-Path $project 'Assets/Editor/UnityCameraEditorSmoke.cs') -Force

@@ -70,9 +70,9 @@ Tools/Tests/MajdataPlay.Tests/Plugins/FFmpeg/
 
 ## 布局
 
-仓库根目录就是插件目录（与 MajRadar 一样把 `package.json` 放在根目录）。Unity 导入的只有插件、`Native/` 和 `Tests/`；构建工具、验证程序和 FFmpeg.AutoGen 检出放在以 `~` 结尾的目录，Unity 不会把它们当作资源导入，也就不会为它们生成 `.meta`。`Tests/` 用 `UNITY_INCLUDE_TESTS` 约束，和在 MajdataPlay 时一样只在需要测试时编译。录制（`Recording/`）和各平台原生库（`Native/<平台>`）是独立目录，使用方可以用 sparse-checkout 排除（见 README「仓库结构与使用方式」）。不同于 MajRadar，本仓库提交全部 `.meta`：GUID 必须与 MajdataPlay 现有引用一致。
+仓库根目录就是插件目录（与 MajRadar 一样把 `package.json` 放在根目录）。Unity 导入的只有插件、`AutoGen/`（FFmpeg.AutoGen 绑定）、`Native/` 和 `Tests/`；构建工具、验证程序和 FFmpeg.AutoGen 检出放在以 `~` 结尾的目录，Unity 不会把它们当作资源导入，也就不会为它们生成 `.meta`。`Tests/` 用 `UNITY_INCLUDE_TESTS` 约束，和在 MajdataPlay 时一样只在需要测试时编译。录制（`Recording/`）和各平台原生库（`Native/<平台>`）是独立目录，使用方可以用 sparse-checkout 排除（见 README「仓库结构与使用方式」）。不同于 MajRadar，本仓库提交全部 `.meta`：GUID 必须与 MajdataPlay 现有引用一致。
 
-FFmpeg.AutoGen 与 `Native/` 的 ABI 绑定（FFmpeg 9.0.1）由本仓库的子模块 `ThirdParty~/FFmpeg.AutoGen` 固定：`Tools~/FFmpeg/ffmpeg.lock.json` 的 `bindingHeaders` 指向它的头文件，`FFmpegValidation.csproj` 编译它的源码，`run-unity.ps1` 的隔离工程用它作为本地 UPM 包；`package.json` 另声明 `net.majdata.ffmpeg-autogen` 9.0.1-unity.2。
+FFmpeg.AutoGen 与 `Native/` 的 ABI 绑定（FFmpeg 9.0.1）由本仓库的子模块 `ThirdParty~/FFmpeg.AutoGen` 固定：`Tools~/FFmpeg/ffmpeg.lock.json` 的 `bindingHeaders` 指向它的头文件，Unity 实际编译的绑定是 `AutoGen/Runtime`（程序集 `FFmpeg.AutoGen`），由 `Tools~/FFmpeg/sync-autogen.py` 从该子模块的 `Unity/` 目录原样拷贝，`--check` 校验二者一致；`FFmpegValidation.csproj` 和 `run-unity.ps1` 的隔离工程也用 `AutoGen/`。Unity 6000.3.17f1 不接受位于 `Assets/` 下的本地包（包括以 `~` 结尾的目录），所以宿主工程不能把清单指向这个子模块，绑定因此随插件一起作为普通资产提供。
 
 ## 本仓库内改写的路径（按文件）
 
@@ -80,7 +80,7 @@ FFmpeg.AutoGen 与 `Native/` 的 ABI 绑定（FFmpeg 9.0.1）由本仓库的子�
 - `Tools~/FFmpeg/verify-artifacts.py`：`Native`、`Tools~/FFmpeg/...`（锁文件、桥接源码、补丁、模拟器产物）。
 - `Tools~/FFmpeg/ffmpeg.lock.json`：`bindingHeaders` → `ThirdParty~/FFmpeg.AutoGen/FFmpeg/include`（`Native/*/build-manifest.json` 中记录的旧路径是构建记录，未改；审计只比较 repository/tag/commit/abi）。
 - `Tools~/Tests/FFmpegBuildValidation/*.py`、`Tools~/Tests/FFmpegArtifactValidation/test_verify_artifacts.py`：仓库根 `parents[4]` → `parents[3]`，`Tools~/FFmpeg/...`、`Native/Windows`。
-- `Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj`：插件与 AutoGen 源码 `../../../Runtime`、`../../../Recording/Runtime`、`../../../ThirdParty~/FFmpeg.AutoGen/Unity/Runtime`；Unity 包程序集从属性 `UnityScriptAssemblies` 读取，默认是向上找到的 Unity 工程（含 `ProjectSettings/ProjectVersion.txt`）的 `Library/ScriptAssemblies`，找不到或缺少子模块时给出明确错误。
+- `Tools~/Tests/FFmpegValidation/FFmpegValidation.csproj`：插件与 AutoGen 源码 `../../../Runtime`、`../../../Recording/Runtime`、`../../../AutoGen/Runtime`；Unity 包程序集从属性 `UnityScriptAssemblies` 读取，默认是向上找到的 Unity 工程（含 `ProjectSettings/ProjectVersion.txt`）的 `Library/ScriptAssemblies`，找不到或缺少子模块时给出明确错误。
 - `run-unity.ps1`：插件、`Native` 与 AutoGen 取自本仓库；游戏部分（Android Java 绑定及 Diagnostics、IO、ZString、PolySharp、Unsafe、`csc.rsp`、wrapper 生成器与 `Tools/AndroidJavaWrapper`、`AndroidMediaCodecEncoderQuery.cs`、`ProjectVersion.txt`）取自新参数 `-HostProject`（默认 `MAJDATAPLAY_ROOT`，再默认外层 Unity 工程）；Unity 版本校验改读 `package.json` 的 `unity` + `unityRelease`；默认媒体先读 `FFMPEG_TEST_MEDIA`，再用宿主的 `Assets/StreamingAssets/MaiCharts/Original/Zunda Overdance/bg.mp4`；相对 `-WorkDirectory` / `-Media` 相对本仓库根目录。
 - `run-camera-editor.ps1`、`run-unity-importers.ps1`：仓库根改为 `../../..`，插件目录与 `Native/Windows`；后者的 `ProjectVersion.txt` 由 `package.json` 生成。
 - `run-linux.sh`、`run-apple-native.sh`、`run-ios-native.sh`、`run-android-encoders.ps1`：仓库根、`Native/...`、`ThirdParty~/...`、`Tools~/...`；媒体不再默认取 MajdataPlay 的素材，改为参数或 `FFMPEG_TEST_MEDIA`（`run-ios-native.sh` 只在模拟器运行时需要）。
@@ -94,9 +94,9 @@ FFmpeg.AutoGen 与 `Native/` 的 ABI 绑定（FFmpeg 9.0.1）由本仓库的子�
 
 1. 删除 `Assets/Plugins/MajdataPlay/FFmpeg/` 下的全部内容（保留 `Assets/Plugins/MajdataPlay/FFmpeg.meta`）、`Assets/Tests/EditMode/Plugins/FFmpeg/` 与 `FFmpeg.meta`、`Assets/Tests/PlayMode/Plugins/FFmpeg/` 与 `FFmpeg.meta`、`Tools/FFmpeg/`、`Tools/Tests/Modules/FFmpegValidation/`、`FFmpegArtifactValidation/`、`FFmpegBuildValidation/`。
 2. `git submodule add https://github.com/TeamMajdata/MajFFmpeg.git Assets/Plugins/MajdataPlay/FFmpeg`（`.gitmodules` 新增一项）。放在原路径时，`FFmpegGameValidation.csproj` 的 `../../../../Assets/Plugins/MajdataPlay/FFmpeg/Runtime` 等路径和所有文档里的插件路径都不用改。
-3. FFmpeg.AutoGen 二选一（见待定事项）：
+3. FFmpeg.AutoGen：从 `Packages/manifest.json` 和 `packages-lock.json` 删除 `net.majdata.ffmpeg-autogen`，删除子模块 `ThirdParty/FFmpeg.AutoGen`，`FFmpegGameValidation.csproj` 的 AutoGen 源码路径改为 `Assets/Plugins/MajdataPlay/FFmpeg/AutoGen/Runtime`。绑定由 MajFFmpeg 的 `AutoGen/` 提供，程序集名仍是 `FFmpeg.AutoGen`。以下两种曾考虑的做法都不再适用：
    - 保留现有子模块 `ThirdParty/FFmpeg.AutoGen` 和清单 `file:../ThirdParty/FFmpeg.AutoGen/Unity`，但每次升级都要让它与 MajFFmpeg 的 `ThirdParty~/FFmpeg.AutoGen` 指向同一提交；或
-   - 删除 `ThirdParty/FFmpeg.AutoGen` 子模块，`Packages/manifest.json` 改为 `"net.majdata.ffmpeg-autogen": "file:../Assets/Plugins/MajdataPlay/FFmpeg/ThirdParty~/FFmpeg.AutoGen/Unity"`（同时更新 `packages-lock.json`），`FFmpegGameValidation.csproj` 的 `../../../../ThirdParty/FFmpeg.AutoGen/Unity/Runtime` 改到同一位置，`AGENTS.md` 的子模块清单相应调整。ABI 只由 MajFFmpeg 固定一处。
+   - 删除 `ThirdParty/FFmpeg.AutoGen` 子模块，`Packages/manifest.json` 改为 `"net.majdata.ffmpeg-autogen": "file:../Assets/Plugins/MajdataPlay/FFmpeg/ThirdParty~/FFmpeg.AutoGen/Unity"`（同时更新 `packages-lock.json`；**实测 Unity 6000.3.17f1 拒绝这个路径**），`FFmpegGameValidation.csproj` 的 `../../../../ThirdParty/FFmpeg.AutoGen/Unity/Runtime` 改到同一位置，`AGENTS.md` 的子模块清单相应调整。ABI 只由 MajFFmpeg 固定一处。
 4. `.asmdef`：无需修改。`MajdataPlay.Core`、`MajdataPlay.Tests.Game`、`MajdataPlay.Tests.Game.PlayMode` 按名称引用 `MajdataPlay.FFmpeg` / `MajdataPlay.FFmpeg.Recording`，没有 `GUID:` 引用；插件的 `InternalsVisibleTo("MajdataPlay.Tests.Game*")` 保留在插件内。
 5. `.gitattributes`：删除 `Assets/Plugins/MajdataPlay/FFmpeg/Native/**` 和 `Tools/FFmpeg/**`、`Tools/Tests/Modules/FFmpegValidation/*.sh` 这几条（父仓库的规则不作用于子模块，本仓库有自己的 `.gitattributes`）。`.gitignore` 中过时的 `/Tools/Tests/FFmpegValidation/bin`、`/obj` 可删。
 6. `Tools/Native/VulkanPacing`：`build.ps1`（锁文件、`.build/toolchains`、Vulkan 头路径）、`CMakeLists.txt`（`../../FFmpeg/Native/ThirdParty/Vulkan-Headers/include`）和 `README.md` 引用了 `Tools/FFmpeg`，改为 `Assets/Plugins/MajdataPlay/FFmpeg/Tools~/FFmpeg/...`（或给 VulkanPacing 自己的 Vulkan 头与锁文件）。
@@ -141,7 +141,7 @@ FFmpeg.AutoGen 与 `Native/` 的 ABI 绑定（FFmpeg 9.0.1）由本仓库的子�
 
 - 仓库名（工作名 MajFFmpeg）、UPM 包名（暂定 `net.majdata.majffmpeg`）和版本号（暂定 0.1.0）；`package.json` 的 `license` 暂写 `GPL-3.0-only`（照 MajRadar），MajdataPlay 是否为 "or later" 请确认。
 - 原生库分发方式（上一节）。
-- FFmpeg.AutoGen 固定在哪里（上文第 3 步的两种做法）。
+- FFmpeg.AutoGen 更新时在本仓库同时移动子模块指针并运行 `sync-autogen.py`；是否在 CI 里用 `--check` 把关。
 - Android wrapper fixtures 归属：`run-unity.ps1` 的 Android 内容与编码器 fixture 依赖 MajdataPlay 生成的 Java 绑定和 `AndroidMediaCodecEncoderQuery`，因此仍需要 MajdataPlay 检出。可以把这两个 fixture 移回 MajdataPlay，或给插件一个自带的最小 Android 查询实现。
 - `ValidateVulkanPlayerStartup.ps1` 测的是 MajdataPlay 的 Player（`MajdataPlay.exe`），更适合留在 MajdataPlay。
 - 插件的 `InternalsVisibleTo("MajdataPlay.Tests.Game")` 等写着游戏测试程序集名（只是名称，不产生引用）；是否改用公开 API 以去掉这层约定。

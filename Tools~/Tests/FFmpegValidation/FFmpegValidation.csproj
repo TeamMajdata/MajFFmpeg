@@ -34,7 +34,7 @@
          are validated by ../FFmpegGameValidation. -->
     <Compile Include="../../../Runtime/**/*.cs" />
     <Compile Include="../../../Recording/Runtime/**/*.cs" />
-    <Compile Include="../../../ThirdParty~/FFmpeg.AutoGen/Unity/Runtime/**/*.cs" />
+    <Compile Include="../../../AutoGen/Runtime/**/*.cs" />
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(UnityEditor)/Data/Managed/UnityEngine/UnityEngine.CoreModule.dll</HintPath></Reference>
     <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(UnityEditor)/Data/Managed/UnityEngine/UnityEngine.ImageConversionModule.dll</HintPath></Reference>
     <Reference Include="UnityEngine.AndroidJNIModule"><HintPath>$(UnityEditor)/Data/Managed/UnityEngine/UnityEngine.AndroidJNIModule.dll</HintPath></Reference>
@@ -43,7 +43,7 @@
     <Reference Include="Unity.RenderPipelines.Core.Runtime"><HintPath>$(UnityScriptAssemblies)/Unity.RenderPipelines.Core.Runtime.dll</HintPath></Reference>
   </ItemGroup>
   <Target Name="CheckUnityInputs" BeforeTargets="ResolveAssemblyReferences">
-    <Error Condition="!Exists('../../../ThirdParty~/FFmpeg.AutoGen/Unity/Runtime')" Text="FFmpeg.AutoGen is missing: run git submodule update --init ThirdParty~/FFmpeg.AutoGen." />
+    <Error Condition="!Exists('../../../AutoGen/Runtime')" Text="The FFmpeg.AutoGen runtime is missing from AutoGen/Runtime." />
     <Error Condition="!Exists('$(UnityScriptAssemblies)/Unity.Burst.dll')" Text="Unity.Burst.dll was not found in '$(UnityScriptAssemblies)'. Open a Unity project that contains this repository once, or pass -p:UnityScriptAssemblies=&lt;project&gt;/Library/ScriptAssemblies." />
   </Target>
 </Project>

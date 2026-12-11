@@ -16,7 +16,6 @@
     "il2cpp"
   ],
   "dependencies": {
-    "net.majdata.ffmpeg-autogen": "9.0.1-unity.2",
     "com.unity.burst": "1.8.29",
     "com.unity.mathematics": "1.3.3",
     "com.unity.render-pipelines.core": "17.3.0",

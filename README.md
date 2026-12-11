@@ -16,6 +16,7 @@
 | `Editor/` | `MajdataPlay.FFmpeg.Editor` | `MajdataPlay.FFmpeg` | 播放器 Inspector、iOS 导出后处理 |
 | `Recording/Runtime/` | `MajdataPlay.FFmpeg.Recording` | `MajdataPlay.FFmpeg`、`FFmpeg.AutoGen`、`Unity.Burst`、`Unity.Mathematics`、`Unity.RenderPipelines.Core.Runtime` | 录制：`FFmpegCameraCapturer`、`FFmpegVideoEncoder`、`FFmpegMediaMuxer`、`EncoderOptions`、捕获桥（`FFmpegCaptureBridges`）、输出文件 opener（`FFmpegOutputFiles`）、MediaCodec 查询（`FFmpegMediaCodec`）、捕获转换与编码会话、`FFmpegCaptureNv12` 着色器 |
 | `Recording/Editor/` | `MajdataPlay.FFmpeg.Recording.Editor` | `MajdataPlay.FFmpeg.Recording` | capturer Inspector |
+| `AutoGen/Runtime/` | `FFmpeg.AutoGen` | — | FFmpeg C 接口的 C# 绑定（MIT，来自 `TeamMajdata/FFmpeg.AutoGen` 的 Unity 包，生成代码） |
 | `Native/` | — | — | 原生库与桥接（播放和录制共用） |
 
 录制依赖播放，播放不依赖录制：只需要播放的项目可以不包含整个 `Recording/` 目录（作为子模块使用时用 sparse-checkout 排除，见下文「仓库结构与使用方式」），不必再逐个删除编码、捕获文件和着色器。两部分的命名空间相同（`MajdataPlay.FFmpeg`、`MajdataPlay.FFmpeg.Internal`、`MajdataPlay.FFmpeg.Editor`），类型名、脚本 GUID 与序列化数据不随目录变化；使用录制 API 的程序集需要在 asmdef 中额外引用 `MajdataPlay.FFmpeg.Recording`。播放程序集只通过 `InternalsVisibleTo("MajdataPlay.FFmpeg.Recording")` 向录制程序集开放共享的内部成员，不为此公开 API。原生库仍包含编码器；只用播放并不会缩小 `Native/` 的体积。
@@ -24,16 +25,16 @@
 
 | 路径 | Unity 是否导入 | 内容 |
 | --- | --- | --- |
-| `Runtime/`、`Editor/`、`Recording/`、`Native/` | 是 | 上表的插件程序集与原生库 |
+| `Runtime/`、`Editor/`、`Recording/`、`AutoGen/`、`Native/` | 是 | 上表的插件程序集、绑定与原生库 |
 | `Tests/EditMode`、`Tests/PlayMode` | 是，但只在定义 `UNITY_INCLUDE_TESTS` 时编译 | Unity Test Framework 测试（`MajdataPlay.Tests.FFmpeg`、`MajdataPlay.Tests.FFmpeg.PlayMode`） |
 | `Tools~/FFmpeg` | 否（以 `~` 结尾的目录不导入） | 原生库与 `FFmpegUnityBridge` 的构建脚本、锁文件、补丁和审计记录 |
 | `Tools~/Tests/FFmpegValidation`、`FFmpegArtifactValidation`、`FFmpegBuildValidation` | 否 | .NET 9 验证程序、Python 回归测试、隔离 Unity 工程脚本 |
-| `ThirdParty~/FFmpeg.AutoGen` | 否 | Git 子模块 `TeamMajdata/FFmpeg.AutoGen`，固定在与 `Native/` 同 ABI（FFmpeg 9.0.1）的提交；构建脚本用其中的公开头文件，验证程序编译其中的绑定源码 |
+| `ThirdParty~/FFmpeg.AutoGen` | 否 | Git 子模块 `TeamMajdata/FFmpeg.AutoGen`，固定在与 `Native/` 同 ABI（FFmpeg 9.0.1）的提交；构建脚本用其中的公开头文件，`AutoGen/` 是从它的 `Unity/` 目录原样拷贝的（`Tools~/FFmpeg/sync-autogen.py` 同步，`--check` 校验一致） |
 | `package.json` | 否（只在作为 UPM 包时生效） | UPM 清单 `net.majdata.majffmpeg` |
 
 所有会被 Unity 导入的文件（包括 `package.json`、`LICENSE`、`MIGRATION.md`）都带 `.meta`，放进其他工程时不会生成新文件，GUID 与 MajdataPlay 内置目录时相同。
 
-依赖：Unity 6000.3.17f1；程序集 `FFmpeg.AutoGen`（UPM 包 `net.majdata.ffmpeg-autogen` 9.0.1-unity.2，与 `ThirdParty~/FFmpeg.AutoGen` 相同的提交）；`com.unity.burst`、`com.unity.mathematics`；录制另需 `com.unity.render-pipelines.core`；测试需 `com.unity.test-framework`。
+依赖：Unity 6000.3.17f1；`com.unity.burst`、`com.unity.mathematics`；录制另需 `com.unity.render-pipelines.core`；测试需 `com.unity.test-framework`。
 
 ### 作为 Git 子模块（MajdataPlay 的方式）
 
@@ -42,7 +43,7 @@ git submodule add https://github.com/TeamMajdata/MajFFmpeg.git Assets/Plugins/Ma
 git submodule update --init --recursive
 ```
 
-目录位置不影响 GUID，可以放在 `Assets/` 下任意位置。此时 Unity 不读取 `package.json`，宿主工程自己的 `Packages/manifest.json` 需要提供 `FFmpeg.AutoGen`，可以直接使用本仓库固定的那份：`"net.majdata.ffmpeg-autogen": "file:../Assets/Plugins/MajdataPlay/FFmpeg/ThirdParty~/FFmpeg.AutoGen/Unity"`。
+目录位置不影响 GUID，可以放在 `Assets/` 下任意位置。`FFmpeg.AutoGen` 绑定已包含在 `AutoGen/` 中，宿主工程不需要、也不能再把 `net.majdata.ffmpeg-autogen` 登记为包（同名程序集会冲突）。只使用插件时不必初始化嵌套子模块 `ThirdParty~/FFmpeg.AutoGen`，它只供构建工具使用。
 
 不需要的部分用子模块的 sparse-checkout 排除（只影响工作区，不改本仓库，也不会让子模块显示为已修改）：
 
@@ -59,11 +60,10 @@ git sparse-checkout add '!/Native/iOS/' '!/Native/iOS.meta' '!/Native/Linux/' '!
 ### 作为 UPM git 包
 
 ```json
-"net.majdata.majffmpeg": "https://github.com/TeamMajdata/MajFFmpeg.git#<tag>",
-"net.majdata.ffmpeg-autogen": "https://github.com/TeamMajdata/FFmpeg.AutoGen.git?path=/Unity#51afb07b99dfb2ffea5b8ff2112f7e3434cb7e74"
+"net.majdata.majffmpeg": "https://github.com/TeamMajdata/MajFFmpeg.git#<tag>"
 ```
 
-UPM 不解析包内的 git 依赖，所以 `net.majdata.ffmpeg-autogen` 必须由工程清单直接列出（`package.json` 中的版本号只是声明）。这种方式总是包含录制和全部平台的原生库；测试只在工程清单的 `testables` 列出本包时编译。
+`FFmpeg.AutoGen` 绑定随包提供，不需要另外登记。这种方式总是包含录制和全部平台的原生库；测试只在工程清单的 `testables` 列出本包时编译。
 
 ### 在本仓库运行验证
 
