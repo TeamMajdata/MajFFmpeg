@@ -124,7 +124,7 @@ FFmpeg.AutoGen 与 `Native/` 的 ABI 绑定（FFmpeg 9.0.1）由本仓库的子�
 
 提取之初这些二进制是普通 Git blob：作为子模块，每个使用方都要下载约 184 MiB 的历史并展开约 295 MB 的全部平台二进制，每次重建原生库又向历史追加一套。上表是那时的数字。
 
-**现状：已改用 Git LFS，对象在 `lfs.ourtaiko.org`。** `Native/` 下的 `dll`、`dylib`、`a`、`so` 在全部历史里重写为 LFS 指针（`.meta` 仍是普通文本），`.lfsconfig` 把端点指到 `https://lfs.ourtaiko.org/api/ourtaiko/MajFFmpeg`（OurTaiko 自建的 rudolfs，下载匿名，上传需要该服务器上的账号）。
+**现状：已改用 Git LFS，对象在 `lfs.ourtaiko.org`。** `Native/` 下的 `dll`、`dylib`、`a`、`so` 在全部历史里重写为 LFS 指针（`.meta` 仍是普通文本），`.lfsconfig` 把端点指到 `https://lfs.ourtaiko.org/api/TeamMajdata/MajFFmpeg`（OurTaiko 自建的 rudolfs，下载匿名，上传需要该服务器上的账号）。
 
 - Git 历史的 pack 由 183.8 MiB 降到 1.5 MiB；当前一套原生库是 75 个 LFS 文件、约 305 MB，全部历史是 249 个对象、928 MB，都已上传。
 - 使用方需要安装 git-lfs。只取部分平台用 `git config lfs.fetchexclude "Native/iOS/**,Native/Linux/**"`（或 `lfs.fetchinclude`），被排除的文件保持为指针，应同时用 sparse-checkout 把它们移出工作区，以免 Unity 导入指针文件。
