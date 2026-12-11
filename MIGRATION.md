@@ -102,7 +102,7 @@ FFmpeg.AutoGen 与 `Native/` 的 ABI 绑定（FFmpeg 9.0.1）由本仓库的子�
 6. `Tools/Native/VulkanPacing`：`build.ps1`（锁文件、`.build/toolchains`、Vulkan 头路径）、`CMakeLists.txt`（`../../FFmpeg/Native/ThirdParty/Vulkan-Headers/include`）和 `README.md` 引用了 `Tools/FFmpeg`，改为 `Assets/Plugins/MajdataPlay/FFmpeg/Tools~/FFmpeg/...`（或给 VulkanPacing 自己的 Vulkan 头与锁文件）。
 7. 文档：`AGENTS.md`（仓库结构中的 `Tools/FFmpeg/`、FFmpegValidation 与 `build.ps1 -Probe` 命令、子模块清单）、`Assets/Tests/README.md`（插件测试位置）、`Tools/Tests/Modules/FFmpegGameValidation/README.md`、`Tools/Tests/Modules/FileSystemValidation/README.md` 中的 FFmpegValidation 命令。在 MajdataPlay 中运行这些验证时，工作目录改为 `Assets/Plugins/MajdataPlay/FFmpeg`，路径换成 `Tools~/...`。
 8. `Tools/Tests/Run-UnityTests.ps1`：镜像 `Assets` 时会带上子模块，测试程序集名不变，不需要修改；覆盖率的 `pathFilters` 只排除 `**/Assets/Tests/**`，插件测试源码不在其中，但 `assemblyFilters` 已排除 `MajdataPlay.Tests.*`，结果不变。
-9. CI：`.github/workflows/main.yml` 已用 `submodules: recursive`，会同时取得 MajFFmpeg 和其中的 FFmpeg.AutoGen；原生库是普通 Git blob（非 LFS），无需额外步骤。
+9. CI：`.github/workflows/main.yml` 已用 `submodules: recursive`，会同时取得 MajFFmpeg 和其中的 FFmpeg.AutoGen；原生库在 Git LFS（见「原生库体积」），检出步骤需要 `lfs: true`，或在检出后执行 `git submodule foreach --recursive git lfs pull`；下载是匿名的，不需要凭据。
 
 ## 留在 MajdataPlay 的内容
 
@@ -122,11 +122,18 @@ FFmpeg.AutoGen 与 `Native/` 的 ABI 绑定（FFmpeg 9.0.1）由本仓库的子�
 | `Native/iOS` | 33 MB | 18.8 MiB |
 | **`Native/` 合计** | **295 MB**（不含 `.git` 的工作区 311 MiB 中的 95%） | **182.8 MiB**（pack 183.8 MiB 中的 99.4%） |
 
-作为子模块，每个使用方（及每次 CI 全新检出）都要下载约 184 MiB（本机把本仓库作为子模块加入一个空仓库：`.git/modules` 185 MB）并在磁盘上展开约 295 MB 的全部平台二进制；每次重建原生库又会向历史追加一套。sparse-checkout 只减少工作区，不减少下载。可选方向（均未实施）：
+提取之初这些二进制是普通 Git blob：作为子模块，每个使用方都要下载约 184 MiB 的历史并展开约 295 MB 的全部平台二进制，每次重建原生库又向历史追加一套。上表是那时的数字。
 
-- **浅克隆子模块**：`.gitmodules` 中 `shallow = true` 或 `git submodule update --depth 1`，只下载当前一套（全部平台；本机 `git clone --depth 1` 的 `.git` 为 117 MB），历史不再累积到使用方。
-- **partial clone + sparse-checkout**：`--filter=blob:none` 加排除平台，只下载所选平台的当前 blob；依赖较新的 Git、GitHub 的支持，`actions/checkout` 的子模块步骤需要自定义。
-- **Git LFS**：`Native/**` 的二进制改为 LFS，配合 `lfs.fetchexclude` 按平台取；需要 LFS 存储与带宽配额，UPM git 包要求使用方安装 git-lfs。改为 LFS 需要重写历史或接受旧历史仍含 blob。
+**现状：已改用 Git LFS，对象在 `lfs.ourtaiko.org`。** `Native/` 下的 `dll`、`dylib`、`a`、`so` 在全部历史里重写为 LFS 指针（`.meta` 仍是普通文本），`.lfsconfig` 把端点指到 `https://lfs.ourtaiko.org/api/ourtaiko/MajFFmpeg`（OurTaiko 自建的 rudolfs，下载匿名，上传需要该服务器上的账号）。
+
+- Git 历史的 pack 由 183.8 MiB 降到 1.5 MiB；当前一套原生库是 75 个 LFS 文件、约 305 MB，全部历史是 249 个对象、928 MB，都已上传。
+- 使用方需要安装 git-lfs。只取部分平台用 `git config lfs.fetchexclude "Native/iOS/**,Native/Linux/**"`（或 `lfs.fetchinclude`），被排除的文件保持为指针，应同时用 sparse-checkout 把它们移出工作区，以免 Unity 导入指针文件。
+- 这个服务器由 OurTaiko 维护，不属于 TeamMajdata。仓库转交时把 `.lfsconfig` 删掉或改到自己的端点，再用 `git lfs fetch --all` 与 `git lfs push --all <remote>` 把对象搬过去即可，不需要再重写历史。
+- 向该服务器上传时把 `lfs.transfer.batchSize` 设为 20：默认每批 100 个对象的上传请求在 2026-12-11 实测返回 502，每批 20 个成功；匿名下载（一批 75 个）正常。
+
+其余方向仍可叠加或替换（均未实施）：
+
+- **浅克隆子模块**：`.gitmodules` 中 `shallow = true`。改用 LFS 后 Git 历史本身已经很小，意义不大。
 - **按平台拆仓库**：`MajFFmpeg-Native-Windows` 等作为可选子模块，`.meta` 随文件走，GUID 不变；版本需要成组固定。
 - **Release 资源**：Git 中只保留 `.meta`、manifest 与 SHA256，二进制作为 Release 附件由脚本按平台下载并用 `verify-artifacts.py` 校验；仓库最小，但使用方和 CI 多一个获取步骤。
 

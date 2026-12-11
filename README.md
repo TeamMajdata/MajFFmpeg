@@ -54,7 +54,7 @@ git sparse-checkout set --no-cone '/*' '!/Recording/' '!/Recording.meta' '!/Test
 git sparse-checkout add '!/Native/iOS/' '!/Native/iOS.meta' '!/Native/Linux/' '!/Native/Linux.meta'
 ```
 
-sparse-checkout 不减少下载量：克隆仍会取得全部平台的历史二进制（见 [MIGRATION.md](MIGRATION.md)「原生库体积」）。
+原生库存放在 Git LFS（端点见 `.lfsconfig`，下载匿名），克隆前需要安装 git-lfs。sparse-checkout 只影响工作区；要少下载平台，再设置 `git config lfs.fetchexclude "Native/iOS/**,Native/Linux/**"`（见 [MIGRATION.md](MIGRATION.md)「原生库体积」）。
 
 ### 作为 UPM git 包
 
