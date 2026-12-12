@@ -36,6 +36,8 @@
     <Compile Include="../../../Recording/Runtime/**/*.cs" />
     <Compile Include="../../../AutoGen/Runtime/**/*.cs" />
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(UnityEditor)/Data/Managed/UnityEngine/UnityEngine.CoreModule.dll</HintPath></Reference>
+    <!-- UNITY_EDITOR is defined, so the sources compile their [UnityEditor.InitializeOnLoadMethod] registrations. -->
+    <Reference Include="UnityEditor.CoreModule"><HintPath>$(UnityEditor)/Data/Managed/UnityEngine/UnityEditor.CoreModule.dll</HintPath></Reference>
     <Reference Include="UnityEngine.ImageConversionModule"><HintPath>$(UnityEditor)/Data/Managed/UnityEngine/UnityEngine.ImageConversionModule.dll</HintPath></Reference>
     <Reference Include="UnityEngine.AndroidJNIModule"><HintPath>$(UnityEditor)/Data/Managed/UnityEngine/UnityEngine.AndroidJNIModule.dll</HintPath></Reference>
     <Reference Include="Unity.Burst"><HintPath>$(UnityScriptAssemblies)/Unity.Burst.dll</HintPath></Reference>
