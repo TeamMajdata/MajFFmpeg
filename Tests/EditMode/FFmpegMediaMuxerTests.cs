@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.IO;
 using System.Threading;
 using MajdataPlay.FFmpeg;
@@ -116,6 +117,35 @@ namespace MajdataPlay.Tests.Plugins.FFmpeg
             Assert.Throws<ArgumentOutOfRangeException>(() => FFmpegMediaMuxer.Mux(_video, pcm, 48000, 2, output, MediaContainerFormat.MP4, TimeSpan.FromMilliseconds(-1)));
             Assert.Throws<ArgumentOutOfRangeException>(() => FFmpegMediaMuxer.Mux(_video, pcm, 48000, 2, output, MediaContainerFormat.MP4, TimeSpan.FromSeconds(61)));
             Assert.That(output.Length, Is.EqualTo(0));
+        }
+
+        /// <summary>Checks gain before PCM16 conversion using a sample rate unsupported by AAC.</summary>
+        [Test]
+        public void Mux_RecordingGain_ScalesOnlyTheWrittenAudio()
+        {
+            var samples = new float[4096];
+            var expected = new short[128];
+            for (var i = 0; i < samples.Length; i += 2)
+            {
+                samples[i] = 1.5f;
+                samples[i + 1] = -0.5f;
+            }
+            for (var i = 0; i < expected.Length; i += 2)
+            {
+                expected[i] = 24575;
+                expected[i + 1] = -8192;
+            }
+            var input = MemoryMarshal.AsBytes(samples.AsSpan()).ToArray();
+            using var pcm = new MemoryStream(input, writable: false);
+            using var output = new MemoryStream();
+            var codec = FFmpegMediaMuxer.Mux(_video, pcm, 384000, 2, output, MediaContainerFormat.Matroska,
+                TimeSpan.FromMilliseconds(1), default, 0.5f);
+
+            Assert.That(codec, Is.EqualTo("pcm_s16le"));
+            Assert.That(output.ToArray().AsSpan().IndexOf(MemoryMarshal.AsBytes(expected.AsSpan())), Is.GreaterThan(0));
+            Assert.That(input, Is.EqualTo(MemoryMarshal.AsBytes(samples.AsSpan()).ToArray()));
+            Assert.That(Inspect(output, "gain.mkv", out var hasAudio), Is.EqualTo(30));
+            Assert.That(hasAudio, Is.True);
         }
 
         /// <summary>Checks that empty PCM produces a video-only file in both containers.</summary>

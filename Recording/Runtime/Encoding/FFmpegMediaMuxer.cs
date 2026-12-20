@@ -43,6 +43,8 @@ namespace MajdataPlay.FFmpeg
         private readonly string _videoPath;
         /// <summary>Stores the interleaved float PCM input.</summary>
         private readonly Stream _pcm;
+        /// <summary>Stores the linear gain shared by every channel and packet of the recording.</summary>
+        private readonly float _audioGain;
         /// <summary>Stores the sample rate of the PCM input.</summary>
         private readonly int _sampleRate;
         /// <summary>Stores the interleaved channel count of the PCM input.</summary>
@@ -103,11 +105,13 @@ namespace MajdataPlay.FFmpeg
         /// <param name="container">The output container.</param>
         /// <param name="audioDelay">The time on the video timeline at which the first PCM frame plays.</param>
         /// <param name="cancellationToken">Cancellation for the operation.</param>
+        /// <param name="audioGain">The constant linear gain applied to the PCM input.</param>
         private FFmpegMediaMuxer(string videoPath, Stream pcm, int sampleRate, int channels, Stream output,
-            MediaContainerFormat container, TimeSpan audioDelay, CancellationToken cancellationToken)
+            MediaContainerFormat container, TimeSpan audioDelay, CancellationToken cancellationToken, float audioGain)
         {
             _videoPath = videoPath;
             _pcm = pcm;
+            _audioGain = audioGain;
             _sampleRate = sampleRate;
             _channels = channels;
             _output = output;
@@ -143,6 +147,19 @@ namespace MajdataPlay.FFmpeg
         public static string? Mux(string videoPath, Stream pcm, int sampleRate, int channels, Stream output,
             MediaContainerFormat container, TimeSpan audioDelay = default, CancellationToken cancellationToken = default)
         {
+            return Mux(videoPath, pcm, sampleRate, channels, output, container, audioDelay, cancellationToken, 1f);
+        }
+
+        /// <inheritdoc cref="Mux(string, Stream, int, int, Stream, MediaContainerFormat, TimeSpan, CancellationToken)"/>
+        /// <param name="audioGain">Finite nonnegative linear gain for all PCM samples before audio encoding.</param>
+        /// <exception cref="ArgumentOutOfRangeException">The audio gain is negative or nonfinite.</exception>
+        public static string? Mux(string videoPath, Stream pcm, int sampleRate, int channels, Stream output,
+            MediaContainerFormat container, TimeSpan audioDelay, CancellationToken cancellationToken, float audioGain)
+        {
+            if (!(audioGain >= 0) || float.IsInfinity(audioGain))
+            {
+                throw new ArgumentOutOfRangeException(nameof(audioGain));
+            }
             if (videoPath is null || pcm is null || output is null)
             {
                 throw new ArgumentNullException(videoPath is null ? nameof(videoPath) : pcm is null ? nameof(pcm) : nameof(output));
@@ -172,7 +189,8 @@ namespace MajdataPlay.FFmpeg
                 throw new ArgumentOutOfRangeException(nameof(audioDelay));
             }
 
-            using (var muxer = new FFmpegMediaMuxer(videoPath, pcm, sampleRate, channels, output, container, audioDelay, cancellationToken))
+            using (var muxer = new FFmpegMediaMuxer(videoPath, pcm, sampleRate, channels, output, container,
+                audioDelay, cancellationToken, audioGain))
             {
                 return muxer.Run();
             }
@@ -615,7 +633,24 @@ namespace MajdataPlay.FFmpeg
             // A trailing partial frame cannot be represented and is discarded.
             var frames = filled / frameBytes;
             _audioFramesRead += frames;
-            return MemoryMarshal.Cast<byte, float>(_pcmBytes.AsSpan(0, frames * frameBytes));
+            var samples = MemoryMarshal.Cast<byte, float>(_pcmBytes.AsSpan(0, frames * frameBytes));
+            ApplyGain(samples, _audioGain);
+            return samples;
+        }
+
+        /// <summary>Scales complete frames in the reusable read buffer before AAC or PCM conversion.</summary>
+        /// <param name="samples">Interleaved samples in the current packet.</param>
+        /// <param name="gain">The validated linear multiplier for the whole recording.</param>
+        internal static void ApplyGain(Span<float> samples, float gain)
+        {
+            if (gain == 1f)
+            {
+                return;
+            }
+            for (var i = 0; i < samples.Length; i++)
+            {
+                samples[i] *= gain;
+            }
         }
 
         /// <summary>Rescales a packet to its output stream and passes it to the interleaving muxer.</summary>

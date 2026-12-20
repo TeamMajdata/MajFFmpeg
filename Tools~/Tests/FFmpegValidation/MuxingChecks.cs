@@ -22,6 +22,20 @@ namespace MajdataPlay.FFmpeg.Validation
             Check(codec.bit_rate == 160_000, "mono AAC uses one channel budget");
         }
 
+        /// <summary>Checks that one linear gain scales both channels before clipping or quantization.</summary>
+        private static void TestRecordingGain()
+        {
+            var samples = new[] { 0f, 0f, 1.5f, -1.25f, 0.25f, -0.125f };
+            FFmpegMediaMuxer.ApplyGain(samples, 1f);
+            Check(samples[2] == 1.5f && samples[3] == -1.25f, "unity preserves float headroom");
+            FFmpegMediaMuxer.ApplyGain(samples.AsSpan(0, 4), 0.5f);
+            Check(samples[0] == 0 && samples[1] == 0, "delay remains silent");
+            Check(samples[2] == 0.75f && samples[3] == -0.625f, "gain precedes clipping");
+            Check(samples[4] == 0.25f && samples[5] == -0.125f, "gain respects the read length");
+            FFmpegMediaMuxer.ApplyGain(samples, 0f);
+            Check(Array.TrueForAll(samples, sample => sample == 0), "zero gain mutes the recording");
+        }
+
         /// <summary>Sets the fixture audio sample rate.</summary>
         private const int SampleRate = 48000;
         /// <summary>Sets the fixture audio channel count.</summary>
@@ -47,6 +61,7 @@ namespace MajdataPlay.FFmpeg.Validation
         {
             s_checks = 0;
             TestAacDefaults();
+            TestRecordingGain();
             TestPcm16Conversion();
             TestArguments();
             return s_checks;
@@ -108,6 +123,11 @@ namespace MajdataPlay.FFmpeg.Validation
         {
             using var pcm = new MemoryStream();
             using var output = new MemoryStream();
+            foreach (var gain in new[] { -1f, float.NaN, float.PositiveInfinity, float.NegativeInfinity })
+            {
+                Expect<ArgumentOutOfRangeException>(() => FFmpegMediaMuxer.Mux("a.mkv", pcm, SampleRate, Channels,
+                    output, MediaContainerFormat.MP4, default, default, gain), "reject invalid audio gain");
+            }
             Expect<ArgumentException>(() => FFmpegMediaMuxer.Mux(" ", pcm, SampleRate, Channels, output, MediaContainerFormat.MP4),
                 "an empty video path is rejected");
             Expect<ArgumentOutOfRangeException>(() => FFmpegMediaMuxer.Mux("a.mkv", pcm, 7999, Channels, output, MediaContainerFormat.MP4),
