@@ -100,6 +100,8 @@ public sealed class VideoExample : MonoBehaviour
 
 可以在 Inspector 指定 Target Renderer（默认材质属性 `_MainTex`），或 Target Texture（已有 RenderTexture）。不指定输出对象时，直接使用 `Texture` / `TextureChanged`；`RawImage` 的 UV 不需要额外上下翻转。URP 材质可把 Texture Property 改为 `_BaseMap`。保持播放器组件启用，异步准备、显示与事件依赖 `Update`。
 
+如果播放器已发布纹理，关闭或重建解码器时会发送一次 `TextureChanged(null)`，并保留调用方提供的 RenderTexture。若 Target Renderer 仍显示播放器写入的纹理，则只还原对应纹理属性。优先使用先前的覆盖值，然后依次检查 SpriteRenderer 的 `_MainTex` 和共享材质纹理。都不可用时使用黑色纹理。这样会保留属性块中其他属性的最新值，也不会覆盖其他组件已替换的视频纹理。
+
 | API | 语义 |
 | --- | --- |
 | `Url`, `Preload(path)`, `PreloadAsync(path, token)` | 本地路径、已授权 Android SAF `content://` URI 或受支持 URL；打开、读取信息并显示首帧，时间不推进 |

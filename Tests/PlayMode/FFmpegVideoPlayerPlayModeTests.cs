@@ -517,6 +517,110 @@ namespace MajdataPlay.Tests.Plugins.FFmpeg
             var block = new MaterialPropertyBlock();
             renderer.GetPropertyBlock(block);
             Assert.That(block.GetTexture("_MainTex"), Is.SameAs(target));
+            Assert.That(RenderTexture.active, Is.Not.SameAs(target));
+
+            player.Close();
+
+            renderer.GetPropertyBlock(block);
+            Assert.That(block.GetTexture("_MainTex"), Is.Not.SameAs(target));
+            Assert.That(player.Texture, Is.Null);
+            Assert.That(target.IsCreated(), Is.True);
+        }
+
+        /// <summary>Checks restoration of a previous override without reverting other changes made during playback.</summary>
+        [Test]
+        public void Close_RestoresOnlyTheOwnedTextureAndPublishesOnce()
+        {
+            var player = CreatePlayer();
+            var renderer = player.gameObject.AddComponent<MeshRenderer>();
+            FFmpegTestReflection.SetField(player, "_targetRenderer", renderer);
+            FFmpegTestReflection.SetField(player, "_textureProperty", "_Video");
+            var block = new MaterialPropertyBlock();
+            block.SetTexture("_Video", Texture2D.grayTexture);
+            block.SetFloat("_Amount", 1);
+            renderer.SetPropertyBlock(block);
+            var cleared = 0;
+            player.TextureChanged += (_, texture) =>
+            {
+                if (texture is null)
+                {
+                    cleared++;
+                }
+            };
+
+            FFmpegTestReflection.Invoke(player, "SetTexture", Texture2D.whiteTexture);
+            FFmpegTestReflection.Invoke(player, "SetTexture", Texture2D.blackTexture);
+            renderer.GetPropertyBlock(block);
+            Assert.That(block.GetTexture("_Video"), Is.SameAs(Texture2D.blackTexture));
+            block.SetFloat("_Amount", 2);
+            renderer.SetPropertyBlock(block);
+            player.Close();
+            player.Close();
+
+            renderer.GetPropertyBlock(block);
+            Assert.That(block.GetTexture("_Video"), Is.SameAs(Texture2D.grayTexture));
+            Assert.That(block.GetFloat("_Amount"), Is.EqualTo(2));
+            Assert.That(cleared, Is.EqualTo(1));
+            Assert.That(player.Texture, Is.Null);
+        }
+
+        /// <summary>Checks that a different owner can replace the video texture before the player closes.</summary>
+        [Test]
+        public void Close_PreservesAnotherOwnersTexture()
+        {
+            var player = CreatePlayer();
+            var renderer = player.gameObject.AddComponent<MeshRenderer>();
+            FFmpegTestReflection.SetField(player, "_targetRenderer", renderer);
+            FFmpegTestReflection.Invoke(player, "SetTexture", Texture2D.whiteTexture);
+            var block = new MaterialPropertyBlock();
+            block.SetTexture("_MainTex", Texture2D.grayTexture);
+            renderer.SetPropertyBlock(block);
+
+            player.Close();
+
+            renderer.GetPropertyBlock(block);
+            Assert.That(block.GetTexture("_MainTex"), Is.SameAs(Texture2D.grayTexture));
+        }
+
+        /// <summary>Checks that a destroyed output still causes a single null notification and releases its managed reference.</summary>
+        [Test]
+        public void Close_DestroyedTextureStillNotifies()
+        {
+            var player = CreatePlayer();
+            var output = _objects.Track(new Texture2D(2, 2));
+            FFmpegTestReflection.Invoke(player, "SetTexture", output);
+            var cleared = false;
+            player.TextureChanged += (_, texture) => cleared = texture is null;
+            Object.DestroyImmediate(output);
+
+            player.Close();
+
+            Assert.That(cleared, Is.True);
+            Assert.That(ReferenceEquals(player.Texture, null), Is.True);
+        }
+
+        /// <summary>Checks the unbound sprite used by the game's result animation after its player is destroyed.</summary>
+        /// <returns>The coroutine waiting for Unity to destroy the component.</returns>
+        [UnityTest]
+        public IEnumerator Destroy_RestoresSpriteAndKeepsLiveOverrides()
+        {
+            var player = CreatePlayer();
+            var renderer = player.gameObject.AddComponent<SpriteRenderer>();
+            var original = _objects.Track(new Texture2D(2, 2));
+            renderer.sprite = _objects.Track(Sprite.Create(original, new Rect(0, 0, 2, 2), Vector2.zero));
+            FFmpegTestReflection.SetField(player, "_targetRenderer", renderer);
+            FFmpegTestReflection.Invoke(player, "SetTexture", Texture2D.whiteTexture);
+            var block = new MaterialPropertyBlock();
+            renderer.GetPropertyBlock(block);
+            block.SetFloat("_Amount", 3);
+            renderer.SetPropertyBlock(block);
+
+            Object.Destroy(player);
+            yield return null;
+
+            renderer.GetPropertyBlock(block);
+            Assert.That(block.GetFloat("_Amount"), Is.EqualTo(3));
+            Assert.That(block.GetTexture("_MainTex"), Is.SameAs(original));
         }
 
         /// <summary>Checks that the player rejects control calls from other threads.</summary>

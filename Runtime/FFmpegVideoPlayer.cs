@@ -108,6 +108,12 @@ namespace MajdataPlay.FFmpeg
         private Texture? _texture;
         /// <summary>Reuses renderer property storage when assigning video textures.</summary>
         private MaterialPropertyBlock? _materialProperties;
+        /// <summary>Identifies the renderer whose property is currently overridden by this player.</summary>
+        private Renderer? _boundRenderer;
+        /// <summary>Identifies the material property used by the current binding, including after Inspector edits.</summary>
+        private string _boundProperty = string.Empty;
+        /// <summary>Preserves the previous texture override across video frame replacements.</summary>
+        private Texture? _previousTexture;
         /// <summary>Complete the pending preparation and seek operations, respectively.</summary>
         private TaskCompletionSource<bool>? _prepareCompletion, _seekCompletion;
         /// <summary>Carries cancellation for the pending preparation operation.</summary>
@@ -950,7 +956,15 @@ namespace MajdataPlay.FFmpeg
 
             if (_targetTexture != null)
             {
-                Graphics.Blit(output, _targetTexture);
+                var active = RenderTexture.active;
+                try
+                {
+                    Graphics.Blit(output, _targetTexture);
+                }
+                finally
+                {
+                    RenderTexture.active = active;
+                }
                 output = _targetTexture;
             }
 
@@ -977,29 +991,74 @@ namespace MajdataPlay.FFmpeg
         /// <param name="revision">The captured control revision used to detect reentrant playback changes.</param>
         /// <returns>True if both the session and control revision still match.</returns>
         private bool IsCurrent(VideoDecodeSession? session, long revision) => _session == session && _controlRevision == revision;
+
         /// <summary>Updates renderer output and notifies listeners when the displayed texture changes.</summary>
-        /// <param name="value">The value to validate or assign.</param>
+        /// <param name="value">The new video output, or null when closing or replacing the decoder.</param>
         private void SetTexture(Texture? value)
         {
-            if (_texture == value)
+            // A destroyed Unity texture compares equal to null but still needs a final notification.
+            if (ReferenceEquals(_texture, value))
             {
                 return;
             }
 
-            _texture = value;
-            if (_targetRenderer != null)
+            if (value == null || _boundRenderer != _targetRenderer || _boundProperty != _textureProperty)
             {
-                if (_materialProperties == null)
-                {
-                    _materialProperties = new MaterialPropertyBlock();
-                }
-
+                ReleaseRendererTexture();
+            }
+            if (value != null && _targetRenderer != null)
+            {
+                _materialProperties ??= new MaterialPropertyBlock();
                 _targetRenderer.GetPropertyBlock(_materialProperties);
-                _materialProperties.SetTexture(_textureProperty, value);
-                _targetRenderer.SetPropertyBlock(_materialProperties);
+                var current = _materialProperties.GetTexture(_textureProperty);
+                if (_boundRenderer == null || current != _texture)
+                {
+                    _previousTexture = current;
+                }
+                _boundRenderer = _targetRenderer;
+                _boundProperty = _textureProperty;
+                _materialProperties.SetTexture(_boundProperty, value);
+                _boundRenderer.SetPropertyBlock(_materialProperties);
             }
 
+            _texture = value;
             TextureChanged?.Invoke(this, value);
+        }
+
+        /// <summary>Restores only the video slot if the renderer still displays our last texture.</summary>
+        private void ReleaseRendererTexture()
+        {
+            var renderer = _boundRenderer;
+            var previous = _previousTexture;
+            _boundRenderer = null;
+            _previousTexture = null;
+            if (renderer == null || _materialProperties == null)
+            {
+                _materialProperties?.Clear();
+                return;
+            }
+
+            // Unity rejects a null texture and cannot remove a single override. Re-read the
+            // live block so other properties changed during playback keep their latest values.
+            renderer.GetPropertyBlock(_materialProperties);
+            if (_materialProperties.HasTexture(_boundProperty) && _materialProperties.GetTexture(_boundProperty) == _texture)
+            {
+                if (previous == null && renderer is SpriteRenderer sprite && sprite.sprite != null && _boundProperty == "_MainTex")
+                {
+                    previous = sprite.sprite.texture;
+                }
+                if (previous == null)
+                {
+                    var material = renderer.sharedMaterial;
+                    if (material != null && material.HasTexture(_boundProperty))
+                    {
+                        previous = material.GetTexture(_boundProperty);
+                    }
+                }
+                _materialProperties.SetTexture(_boundProperty, previous != null ? previous : Texture2D.blackTexture);
+                renderer.SetPropertyBlock(_materialProperties);
+            }
+            _materialProperties.Clear();
         }
 
         /// <summary>Closes failed playback, faults pending tasks, and reports the error to listeners.</summary>
