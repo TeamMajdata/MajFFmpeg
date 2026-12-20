@@ -28,7 +28,7 @@ namespace MajdataPlay.FFmpeg
     public sealed unsafe class FFmpegMediaMuxer : IDisposable
     {
         /// <summary>Sets the AAC bit rate per channel in bits per second.</summary>
-        private const int AacBitRatePerChannel = 96000;
+        private const int AacBitRatePerChannel = 160_000;
         /// <summary>Limits the leading silence that an audio delay can insert.</summary>
         private const int MaximumAudioDelaySeconds = 60;
         /// <summary>Sets the number of frames per uncompressed PCM packet, and per AAC frame when the encoder accepts any size.</summary>
@@ -176,6 +176,14 @@ namespace MajdataPlay.FFmpeg
             {
                 return muxer.Run();
             }
+        }
+
+        /// <summary>Targets 320 kbit/s for stereo and leaves bandwidth selection to the AAC encoder.</summary>
+        /// <param name="context">Newly allocated AAC context before it is opened.</param>
+        /// <param name="channels">Number of interleaved input channels.</param>
+        internal static void ConfigureAacRate(AVCodecContext* context, int channels)
+        {
+            context->bit_rate = (long)AacBitRatePerChannel * channels;
         }
 
         /// <summary>Converts float samples to signed 16-bit PCM, clamping values outside the nominal range.</summary>
@@ -328,7 +336,7 @@ namespace MajdataPlay.FFmpeg
                 _audioCodec->sample_rate = _sampleRate;
                 ffmpeg.av_channel_layout_default(&_audioCodec->ch_layout, _channels);
                 _audioCodec->sample_fmt = ChooseAacSampleFormat(codec);
-                _audioCodec->bit_rate = (long)AacBitRatePerChannel * _channels;
+                ConfigureAacRate(_audioCodec, _channels);
                 _audioCodec->time_base = _audioTimeBase;
                 if ((_format->oformat->flags & ffmpeg.AVFMT_GLOBALHEADER) != 0)
                 {

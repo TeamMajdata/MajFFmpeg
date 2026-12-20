@@ -11,6 +11,17 @@ namespace MajdataPlay.FFmpeg.Validation
     /// <summary>Checks that captured video and float PCM are muxed into playable MP4 and Matroska outputs.</summary>
     internal static class MuxingChecks
     {
+        /// <summary>Checks the requested rate before FFmpeg applies profile and sample-rate limits.</summary>
+        private static unsafe void TestAacDefaults()
+        {
+            var codec = default(AVCodecContext);
+            FFmpegMediaMuxer.ConfigureAacRate(&codec, 2);
+            Check(codec.bit_rate == 320_000, "stereo AAC targets 320 kbit/s");
+            Check(codec.cutoff == 0, "AAC bandwidth remains automatic");
+            FFmpegMediaMuxer.ConfigureAacRate(&codec, 1);
+            Check(codec.bit_rate == 160_000, "mono AAC uses one channel budget");
+        }
+
         /// <summary>Sets the fixture audio sample rate.</summary>
         private const int SampleRate = 48000;
         /// <summary>Sets the fixture audio channel count.</summary>
@@ -35,6 +46,7 @@ namespace MajdataPlay.FFmpeg.Validation
         public static int RunManaged()
         {
             s_checks = 0;
+            TestAacDefaults();
             TestPcm16Conversion();
             TestArguments();
             return s_checks;
