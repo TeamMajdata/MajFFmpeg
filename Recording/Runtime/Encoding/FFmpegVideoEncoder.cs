@@ -185,7 +185,7 @@ namespace MajdataPlay.FFmpeg
         /// No output opener is installed, the encoder is already open or accessed by another thread, or a native operation fails.
         /// </exception>
         /// <exception cref="NotSupportedException">
-        /// The native ABI, container, requested codec, or rate control combination is unavailable, or the opened output is not writable and seekable.
+        /// The native ABI, container, required backend, codec or rate control is unavailable, or the output is not writable and seekable.
         /// </exception>
         /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
         /// <exception cref="OutOfMemoryException">A native allocation fails.</exception>
@@ -206,7 +206,7 @@ namespace MajdataPlay.FFmpeg
         /// <exception cref="UnauthorizedAccessException">The file cannot be created with the current permissions.</exception>
         /// <exception cref="InvalidOperationException">The encoder is already open, accessed by another thread, or a native operation fails.</exception>
         /// <exception cref="NotSupportedException">
-        /// The native ABI, container, requested codec, or rate control combination is unavailable, or the opened output is not writable and seekable.
+        /// The native ABI, container, required backend, codec or rate control is unavailable, or the output is not writable and seekable.
         /// </exception>
         /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
         /// <exception cref="OutOfMemoryException">A native allocation fails.</exception>
@@ -232,7 +232,7 @@ namespace MajdataPlay.FFmpeg
         /// No output opener is available, the encoder is already open or accessed by another thread, or a native operation fails.
         /// </exception>
         /// <exception cref="NotSupportedException">
-        /// The native ABI, container, requested codec, or rate control combination is unavailable, or the opened output is not writable and seekable.
+        /// The native ABI, container, required backend, codec or rate control is unavailable, or the output is not writable and seekable.
         /// </exception>
         /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
         /// <exception cref="OutOfMemoryException">A native allocation fails.</exception>
@@ -432,7 +432,7 @@ namespace MajdataPlay.FFmpeg
             _completed = true;
         }
 
-        /// <summary>Attempts hardware implementations first when requested, then known software implementations of the same format.</summary>
+        /// <summary>Tries the requested hardware candidates before any permitted same-format software encoder.</summary>
         /// <remarks>On Windows and Linux, hardware candidates run on Unity's renderer GPU first and then, as the fallback route allows, on the remaining GPUs.</remarks>
         /// <exception cref="NotSupportedException">No installed implementation satisfies the requested format, mode, and rate limit.</exception>
         /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
@@ -483,6 +483,12 @@ namespace MajdataPlay.FFmpeg
                     failures.Append("No supported MPEG4 hardware encoder; ");
                 }
 
+                if (_options.RequireHardwareEncoding)
+                {
+                    _cancellation.ThrowIfCancellationRequested();
+                    throw new NotSupportedException("Hardware encoding required for " + _options.Format
+                        + ". Software encoding is disabled. " + failures.ToString().Trim());
+                }
                 HardwareFallbackReason = failures.ToString().Trim();
                 FFmpegLog.LogWarning("[Encoder] " + HardwareFallbackReason + " Trying software encoding.");
             }
@@ -634,7 +640,7 @@ namespace MajdataPlay.FFmpeg
             }
             catch (Exception error) when (!(error is OperationCanceledException))
             {
-                // A failed capability query only rules out hardware; software fallback still records the requested format.
+                // SelectEncoder decides whether a software retry is permitted for this recording.
                 failures.Append("MediaCodec capability query failed: ").Append(error.Message).Append("; ");
                 return false;
             }

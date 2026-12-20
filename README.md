@@ -278,15 +278,17 @@ await capturer.StopRecordingAsync();
 | `SourceGapFrames`, `BufferOverflowFrames` | 丢帧的两种原因：游戏渲染慢于录制帧率而缺少画面的帧率间隔；GPU 回读与编码占满全部槽位而丢弃的渲染（稳定渲染时非零说明槽位过少或编码过慢） |
 | `Started`, `Stopped`, `ErrorReceived` | 主线程事件；Stopped 表示资源关闭，错误状态需同时检查 LastError |
 
-CBR 设置目标码率以及相同的 min/max；VBR 使用独立目标和最大码率。VBV 后端通过约 1 秒缓冲限制，单帧和短时窗口仍会波动；libvpx/libaom 的 CBR 和单遍 VBR 均使用原生码率预算，复杂画面可能超出预算，也不保证低复杂度画面填满目标码率，`MaximumBitRate` 不表示每帧或瞬时负载硬上限。软件线程数限制 FFmpeg codec worker，不包含应用采集线程和驱动的辅助线程。硬件偏好仅回退到**同格式**的软件实现，不会偷偷改换编码格式；不支持请求的模式/码率约束时明确失败。
+CBR 设置目标码率以及相同的 min/max；VBR 使用独立目标和最大码率。VBV 后端通过约 1 秒缓冲限制，单帧和短时窗口仍会波动；libvpx/libaom 的 CBR 和单遍 VBR 均使用原生码率预算，复杂画面可能超出预算，也不保证低复杂度画面填满目标码率，`MaximumBitRate` 不表示每帧或瞬时负载硬上限。软件线程数限制 FFmpeg codec worker，不包含应用采集线程和驱动的辅助线程。默认情况下，硬件偏好仅回退到**同格式**的软件实现，不会偷偷改换编码格式；不支持请求的模式/码率约束时明确失败。
+
+要禁止打开软件视频编码器，请同时设置 `PreferredEncoderType = VideoEncoderType.Hardware` 和 `RequireHardwareEncoding = true`。找不到合适的硬件、驱动打开失败或无法确认硬件能力时，`Open` 会在查找软件编码器前抛出 `NotSupportedException`，不会更换编码格式。该选项默认关闭，以保留已有录制行为。它只控制视频编码，不改变音频、解码或 GPU 回读方式。
 
 `EncoderOptions.HardwareFallbackRoute` 决定 Unity 渲染用显卡没有可用硬件编码器时的路线（显卡枚举与识别同上文解码部分）：默认 `OtherGpus` 按系统顺序尝试其余显卡，全部失败再使用同格式软件编码；`SoftwareCodec` 直接使用软件编码。Windows 上 NVIDIA 显卡使用 NVENC：按 DXGI 适配器 LUID 匹配 CUDA 设备序号（`cuDeviceGetLuid`，需要驱动自带的 `nvcuda.dll`）并设置 NVENC 的 `gpu` 选项（在本机 NVIDIA 驱动上，交给 NVENC 一个 D3D11 设备虽能打开会话，但提交 CPU 帧会返回 EINVAL，因此不采用该方式）；AMD 显卡使用 AMF，把该适配器上创建的 D3D11 设备交给编码器派生 AMF 上下文；Intel 显卡使用 QSV（`h264_qsv`、`hevc_qsv`、`av1_qsv`、`vp9_qsv`），由该适配器上的 D3D11 设备派生 QSV 设备，会话因此运行在这块显卡上；CPU 帧均由编码器自行上传。其他厂商没有经过检查的 Windows 硬件编码器，直接跳到下一块显卡。Linux 上 NVIDIA 显卡使用 NVENC（按 PCI 位置匹配 CUDA 设备序号，需要 `libcuda.so.1`），Intel 显卡先在其 render node 上尝试 VAAPI、再尝试由同一 render node 派生的 QSV，其他显卡使用 VAAPI。QSV 依赖原生库中带 `MajdataPlay-QSV-RC-v1-…` 标记的码率控制检查补丁（Intel runtime 修正码率模式、目标/峰值码率或 VBV 缓冲时打开失败），缺少标记的旧库会拒绝 QSV 并按同格式回退；QSV 只能用目标码率等于最大码率表达 CBR，因此峰值等于目标的 VBR 请求不选用 QSV。QSV 运行时由 Intel 显卡驱动提供，录制器只链接静态 Intel VPL dispatcher。显卡列表不可用时沿用 FFmpeg 默认设备。成功切换到其他显卡时 `HardwareFallbackReason` 记录 Unity 显卡的失败原因，`EncoderDevice` 报告实际显卡。
 
-Android API 29+ 的 MediaCodec 硬件录制会通过宿主安装的 `FFmpegMediaCodec.EncoderQuery` 查询请求的 CBR/VBR 模式、尺寸、帧率、码率范围和 CPU 输入格式，并以实际硬件组件名打开。未安装查询时与没有可用组件一样回退至同格式软件编码，`HardwareFallbackReason` 与警告日志注明缺少该查询。CBR 选择驱动的恒定码率算法，不要求编码器插入 filler 填满目标；两种模式均不保证最大码率或 VBV 上限，`IsMaximumBitRateEnforced` 为 false。设备不支持所请求的模式时，回退至同格式软件编码并记录具体原因。
+Android API 29+ 的 MediaCodec 硬件录制会通过宿主安装的 `FFmpegMediaCodec.EncoderQuery` 查询请求的 CBR/VBR 模式、尺寸、帧率、码率范围和 CPU 输入格式，并以实际硬件组件名打开。未安装查询时与没有可用组件一样处理。允许软件回退时会使用同格式软件编码，`HardwareFallbackReason` 与警告日志注明缺少该查询。CBR 选择驱动的恒定码率算法，不要求编码器插入 filler 填满目标；两种模式均不保证最大码率或 VBV 上限，`IsMaximumBitRateEnforced` 为 false。设备不支持所请求的模式时，回退至同格式软件编码并记录具体原因。
 
 各平台构建配置包含 `libx264`（H.264）、`libx265`（HEVC/H.265）、`libvpx-vp9`（VP9）、`libaom-av1`（AV1）和 MPEG-4 Part 2 软件编码，以及录制 muxer；均支持选择 CBR/VBR。H.264 CBR 可以写入 MP4，x265 打开时检查参数是否被接受。构建配置、依赖许可及 NVENC/AMF/VAAPI/VideoToolbox 条件见 [Tools~/FFmpeg](Tools~/FFmpeg/README.md)。启用 x264/x265 后，FFmpeg 产物使用 GPLv3 或后续版本许可。历史播放专用或仅 MPEG4 的原生库仍需要替换，并重启已加载旧库的 Editor/Player。AMF 必须包含构建脚本应用的码率检查补丁，x265 必须包含参数检查补丁：原生配置中的能力标记必须匹配当前补丁；旧未检查的实现会明确拒绝。
 
-iOS Player 的固定 VideoToolbox 包装器不能检查硬件独占选择，硬件偏好会明确回退到同格式软件编码并设置 `HardwareFallbackReason`，避免把系统选择结果误报为硬件。macOS 的 H.264 VideoToolbox 仍可强制硬件。
+iOS Player 的固定 VideoToolbox 包装器不能检查硬件独占选择，严格硬编会拒绝录制。允许软件回退时，硬件偏好会明确回退到同格式软件编码并设置 `HardwareFallbackReason`，避免把系统选择结果误报为硬件。macOS 的 H.264 VideoToolbox 仍可强制硬件。
 
 取消 token 作用于整个录制会话；取消或 I/O 错误可能留下未完成文件。正常停止、禁用和销毁会停止新捕获，并保留已提交 GPU 请求所需纹理直到回读结束，再释放后台资源。旧 GPU 请求尚未释放时会拒绝重启，以免连续取消累积多份缓冲池；先等待 `StopRecordingAsync()`，取消时也需等待该 Task 结束并处理取消异常。需要确保文件可播放时显式等待正常的 `StopRecordingAsync()`，不要在主线程同步等待 Task。硬件编码也经 GPU 回读（默认 NV12，回退时 RGBA 再由 CPU 转换）和 CPU 上传，不能把 Hardware 状态解释为 GPU 零拷贝录制。
 

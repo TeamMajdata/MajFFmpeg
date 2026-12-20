@@ -9,7 +9,7 @@ namespace MajdataPlay.FFmpeg
     /// A host that can call Android's <c>MediaCodecList</c> installs an implementation as <see cref="FFmpegMediaCodec.EncoderQuery"/>.
     /// The encoder calls it on its own worker thread, so an implementation must attach that thread to the Java VM for the duration
     /// of the query. Any exception other than <see cref="OperationCanceledException"/> rules out hardware encoding for that
-    /// recording, which then falls back to software encoding of the same format.
+    /// recording. A software retry is allowed only when <see cref="EncoderOptions.RequireHardwareEncoding"/> is false.
     /// </remarks>
     public interface IFFmpegMediaCodecEncoderQuery
     {

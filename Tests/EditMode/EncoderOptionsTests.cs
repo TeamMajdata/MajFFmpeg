@@ -38,6 +38,7 @@ namespace MajdataPlay.Tests.Plugins.FFmpeg
             Assert.That(options.Height, Is.EqualTo(1080));
             Assert.That(options.FrameRate, Is.EqualTo(60));
             Assert.That(options.PreferredEncoderType, Is.EqualTo(VideoEncoderType.Software));
+            Assert.That(options.RequireHardwareEncoding, Is.False);
             Assert.That(options.Format, Is.EqualTo(VideoEncodingFormat.H264));
             Assert.That(options.BitRate, Is.EqualTo(8000000));
             Assert.That(options.MaximumBitRate, Is.EqualTo(16000000));
@@ -72,6 +73,23 @@ namespace MajdataPlay.Tests.Plugins.FFmpeg
             Assert.That(copy.RateControlMode, Is.EqualTo(VideoRateControlMode.CBR));
             Assert.That(copy.HardwareFallbackRoute, Is.EqualTo(HardwareFallbackRoute.SoftwareCodec));
             Assert.That(copy.HardwareGpus, Is.SameAs(gpus));
+        }
+
+        /// <summary>Checks that a strict hardware request cannot be weakened by a conflicting preference or later edit.</summary>
+        [Test]
+        public void ValidateAndClone_PreservesHardwareRequirement()
+        {
+            var options = CreateValid();
+            options.RequireHardwareEncoding = true;
+            var error = Assert.Throws<ArgumentOutOfRangeException>(() => options.ValidateAndClone());
+            Assert.That(error!.ParamName, Is.EqualTo(nameof(EncoderOptions.PreferredEncoderType)));
+
+            options.PreferredEncoderType = VideoEncoderType.Hardware;
+            var snapshot = options.ValidateAndClone();
+            options.RequireHardwareEncoding = false;
+
+            Assert.That(snapshot.RequireHardwareEncoding, Is.True);
+            Assert.That(snapshot.PreferredEncoderType, Is.EqualTo(VideoEncoderType.Hardware));
         }
 
         /// <summary>Checks that invalid widths are rejected, including odd and out-of-range values.</summary>

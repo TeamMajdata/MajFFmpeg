@@ -11,7 +11,7 @@ namespace MajdataPlay.FFmpeg
     {
         /// <summary>Compresses frames with a CPU encoder.</summary>
         Software,
-        /// <summary>Compresses frames with a hardware encoder, with software fallback when preferred.</summary>
+        /// <summary>Compresses frames with a hardware encoder, optionally allowing software fallback.</summary>
         Hardware
     }
 
@@ -53,14 +53,22 @@ namespace MajdataPlay.FFmpeg
         /// <summary>Gets or sets the integral output frame rate between 1 and 240.</summary>
         [field: SerializeField]
         public int FrameRate { get; set; } = 60;
-        /// <summary>Gets or sets the preferred backend; hardware preference permits software fallback within the requested format.</summary>
+        /// <summary>Gets or sets the preferred backend for the requested format.</summary>
         [field: SerializeField]
         public VideoEncoderType PreferredEncoderType { get; set; } = VideoEncoderType.Software;
+        /// <summary>Gets or sets whether opening must fail before trying a software video encoder.</summary>
+        /// <remarks>
+        /// Requires <see cref="VideoEncoderType.Hardware"/>. When enabled, the fallback route can still
+        /// allow other hardware devices. It never permits software. Defaults to false for existing recordings.
+        /// </remarks>
+        [field: SerializeField]
+        public bool RequireHardwareEncoding { get; set; }
         /// <summary>Gets or sets how hardware preference continues when the GPU that renders Unity has no checked encoder for the requested format.</summary>
         /// <remarks>
         /// <see cref="HardwareFallbackRoute.OtherGpus"/> tries the checked hardware encoders of each remaining GPU before the
         /// same-format software encoder; <see cref="HardwareFallbackRoute.SoftwareCodec"/> uses the software encoder directly.
         /// Only Windows and Linux enumerate other GPUs. Software preference ignores this setting.
+        /// <see cref="RequireHardwareEncoding"/> prevents the software step on either route.
         /// </remarks>
         [field: SerializeField]
         public HardwareFallbackRoute HardwareFallbackRoute { get; set; } = HardwareFallbackRoute.OtherGpus;
@@ -88,7 +96,7 @@ namespace MajdataPlay.FFmpeg
 
         /// <summary>Validates settings and creates an independent snapshot for one recording.</summary>
         /// <returns>A copy of the validated settings.</returns>
-        /// <exception cref="ArgumentOutOfRangeException">Dimensions, frame rate, thread count, bitrate, or an enum value are invalid.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">Dimensions, frame rate, thread count, bitrate, backend selection or an enum value are invalid.</exception>
         internal EncoderOptions ValidateAndClone()
         {
             if (Width < 2 || Width > 16384 || (Width & 1) != 0)
@@ -124,12 +132,18 @@ namespace MajdataPlay.FFmpeg
                 throw new ArgumentOutOfRangeException(nameof(Format), "An encoder option has an unknown enum value.");
             }
 
+            if (RequireHardwareEncoding && PreferredEncoderType != VideoEncoderType.Hardware)
+            {
+                throw new ArgumentOutOfRangeException(nameof(PreferredEncoderType), "Hardware-only encoding requires a hardware preference.");
+            }
+
             return new EncoderOptions
             {
                 Width = Width,
                 Height = Height,
                 FrameRate = FrameRate,
                 PreferredEncoderType = PreferredEncoderType,
+                RequireHardwareEncoding = RequireHardwareEncoding,
                 HardwareFallbackRoute = HardwareFallbackRoute,
                 HardwareGpus = HardwareGpus,
                 MaximumSoftwareThreads = MaximumSoftwareThreads,

@@ -456,7 +456,30 @@ namespace MajdataPlay.Tests.Plugins.FFmpeg
             }
         }
 
-        /// <summary>Checks that hardware preference for MPEG-4 always falls back to the same-format software encoder.</summary>
+        /// <summary>Checks that a software-only format fails before opening the available MPEG-4 encoder.</summary>
+        /// <param name="route">The permitted GPU search route.</param>
+        [TestCase(HardwareFallbackRoute.OtherGpus)]
+        [TestCase(HardwareFallbackRoute.SoftwareCodec)]
+        public void HardwareOnly_Mpeg4_FailsBeforeSoftwareOpen(HardwareFallbackRoute route)
+        {
+            var options = Options();
+            options.PreferredEncoderType = VideoEncoderType.Hardware;
+            options.RequireHardwareEncoding = true;
+            options.HardwareFallbackRoute = route;
+            using var encoder = new FFmpegVideoEncoder(options);
+            options.RequireHardwareEncoding = false;
+            var path = FFmpegTestMedia.PathIn(_directory, "strict.mkv");
+
+            var error = Assert.Throws<NotSupportedException>(() => encoder.Open(path, CancellationToken.None));
+
+            Assert.That(error!.Message, Does.Contain("No supported MPEG4 hardware encoder"));
+            Assert.That(encoder.EncoderName, Is.Null);
+            Assert.That(encoder.HardwareFallbackReason, Is.Null);
+            Assert.That(encoder.SoftwareThreadCount, Is.Zero);
+            Assert.That(encoder.BytesWritten, Is.Zero);
+        }
+
+        /// <summary>Checks that a non-strict hardware preference for MPEG-4 allows same-format software encoding.</summary>
         [Test]
         public void HardwarePreference_Mpeg4_FallsBackToSoftware()
         {

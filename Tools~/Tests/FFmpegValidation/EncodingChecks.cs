@@ -333,6 +333,13 @@ namespace MajdataPlay.FFmpeg.Validation
             Check(!ReferenceEquals(source, copy), "validated options have independent ownership");
             source.Width = 128;
             Check(copy.Width == 64, "later configuration edits do not change a validated snapshot");
+            Check(!copy.RequireHardwareEncoding, "software fallback remains optional by default");
+            ExpectInvalid(options => options.RequireHardwareEncoding = true, "hardware-only and software conflict");
+            source.PreferredEncoderType = VideoEncoderType.Hardware;
+            source.RequireHardwareEncoding = true;
+            var strict = source.ValidateAndClone();
+            source.RequireHardwareEncoding = false;
+            Check(strict.RequireHardwareEncoding, "a strict hardware requirement survives validation and later edits");
             ExpectInvalid(options => options.Width = 0, "zero width");
             ExpectInvalid(options => options.Width = 63, "odd width");
             ExpectInvalid(options => options.Width = 16386, "width allocation limit");
