@@ -441,7 +441,7 @@ namespace MajdataPlay.Tests.Plugins.FFmpeg
         public IEnumerator Play_BeforePreparation_StartsAfterFirstFrame()
         {
             var player = CreatePlayer();
-            player.Url = "file:///" + _clip.Replace('\\', '/');
+            player.Url = new Uri(_clip, UriKind.Absolute).AbsoluteUri;
             player.PlaybackRate = 0.25f;
 
             player.Play();
