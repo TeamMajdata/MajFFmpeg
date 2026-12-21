@@ -28,6 +28,10 @@ namespace MajdataPlay.FFmpeg.Internal
             public readonly int Slot;
             /// <summary>Stores the tightly packed readback pixels in the session's layout until encoding finishes.</summary>
             public readonly byte[] Pixels;
+#if UNITY_IOS && !UNITY_EDITOR
+            /// <summary>Identifies a scheduled Metal conversion until the worker submits or cancels it.</summary>
+            internal IntPtr MetalTicket;
+#endif
             /// <summary>Stores the capture timestamp in units of the recording frame rate.</summary>
             public long FrameIndex;
             /// <summary>Requests conversion of bottom-first readback rows to top-first video rows; NV12 frames are already top-first.</summary>
@@ -41,7 +45,7 @@ namespace MajdataPlay.FFmpeg.Internal
             public CaptureFrame(int slot, int size)
             {
                 Slot = slot;
-                Pixels = new byte[size];
+                Pixels = size == 0 ? Array.Empty<byte>() : new byte[size];
             }
         }
 
@@ -53,13 +57,26 @@ namespace MajdataPlay.FFmpeg.Internal
         private readonly EncoderOptions _options;
         /// <summary>Stores the pixel layout of every capture buffer.</summary>
         private readonly CapturePixelLayout _layout;
+#if UNITY_IOS && !UNITY_EDITOR
+        /// <summary>Whether the camera can supply a resolved Metal texture.</summary>
+        private readonly bool _requestMetalInput;
+        /// <summary>Counts captures rejected by the native pixel buffer pool before conversion.</summary>
+        private long _surfaceOverflows;
+        /// <summary>Gets the number of IOSurface reservations the bounded pool could not satisfy.</summary>
+        public long SurfaceOverflows => Interlocked.Read(ref _surfaceOverflows);
+#else
+        /// <summary>Gets zero for encoders that do not reserve native surfaces.</summary>
+        public long SurfaceOverflows => 0;
+#endif
+        /// <summary>Gets whether the opened session consumes Metal reservations instead of packed CPU pixels.</summary>
+        internal bool UsesMetalInput { get; private set; }
         /// <summary>Stores the local output path.</summary>
         private readonly string _path;
         /// <summary>Stores the opener that creates the output file on the worker.</summary>
         private readonly IFFmpegOutputFileOpener _outputOpener;
         /// <summary>Links recording cancellation to the caller's lifetime.</summary>
         private readonly CancellationTokenSource _cancel;
-        /// <summary>Completes when FFmpeg has written the output header.</summary>
+        /// <summary>Completes when the encoder and its output stream have opened.</summary>
         private readonly TaskCompletionSource<bool> _ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         /// <summary>Completes after draining, writing the trailer, and releasing FFmpeg resources.</summary>
         private readonly TaskCompletionSource<bool> _completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -123,10 +140,11 @@ namespace MajdataPlay.FFmpeg.Internal
         /// <param name="capacity">The maximum simultaneous GPU, queued, and encoder reservations.</param>
         /// <param name="layout">The layout that every readback writes into the capture buffers.</param>
         /// <param name="cancellationToken">Cancellation for the entire recording lifetime.</param>
+        /// <param name="requestMetalInput">Whether a native Metal pool is ready for a successful iOS hardware open.</param>
         /// <exception cref="ArgumentNullException">The opener is null.</exception>
         /// <exception cref="ArgumentOutOfRangeException">The options, capacity, or layout are invalid.</exception>
         public VideoEncodeSession(string path, IFFmpegOutputFileOpener outputOpener, EncoderOptions options, int capacity,
-            CapturePixelLayout layout, CancellationToken cancellationToken)
+            CapturePixelLayout layout, CancellationToken cancellationToken, bool requestMetalInput = false)
         {
             _path = path;
             _outputOpener = outputOpener ?? throw new ArgumentNullException(nameof(outputOpener));
@@ -141,6 +159,13 @@ namespace MajdataPlay.FFmpeg.Internal
             }
             _layout = layout;
             var frameSize = layout.GetFrameByteCount(_options.Width, _options.Height);
+#if UNITY_IOS && !UNITY_EDITOR
+            _requestMetalInput = requestMetalInput;
+            if (requestMetalInput)
+            {
+                frameSize = 0;
+            }
+#endif
             _frames = new CaptureFrame[capacity];
             for (var i = 0; i < capacity; i++)
             {
@@ -374,6 +399,39 @@ namespace MajdataPlay.FFmpeg.Internal
             }
         }
 
+#if UNITY_IOS && !UNITY_EDITOR
+        /// <summary>Hands a render ticket to the worker or retires it if cancellation won the race.</summary>
+        /// <param name="frame">The reserved capture slot.</param>
+        /// <param name="ticket">Native generation token for the scheduled command.</param>
+        internal void QueueMetal(CaptureFrame frame, IntPtr ticket)
+        {
+            lock (_gate)
+            {
+                if (_finished)
+                {
+                    MetalCapture.Release(ticket);
+                    frame._state = BufferState.Free;
+                    return;
+                }
+
+                frame.MetalTicket = ticket;
+                frame._state = BufferState.Ready;
+                Monitor.PulseAll(_gate);
+            }
+        }
+
+        /// <summary>Releases a submitted or abandoned render ticket exactly once.</summary>
+        /// <param name="frame">The slot being recycled under the session lock.</param>
+        private static void ReleaseMetal(CaptureFrame frame)
+        {
+            if (frame.MetalTicket != IntPtr.Zero)
+            {
+                MetalCapture.Release(frame.MetalTicket);
+                frame.MetalTicket = IntPtr.Zero;
+            }
+        }
+#endif
+
         /// <summary>Stops accepting captures and drains outstanding GPU and encoder reservations.</summary>
         public void Stop()
         {
@@ -405,7 +463,22 @@ namespace MajdataPlay.FFmpeg.Internal
             {
                 using (var encoder = new FFmpegVideoEncoder(_options, _layout))
                 {
+#if UNITY_IOS && !UNITY_EDITOR
+                    encoder.RequestMetalInput = _requestMetalInput;
+#endif
                     encoder.Open(_path, _outputOpener, _cancel.Token);
+#if UNITY_IOS && !UNITY_EDITOR
+                    UsesMetalInput = encoder.UsesMetalInput;
+                    if (_requestMetalInput && !UsesMetalInput)
+                    {
+                        // The software fallback needs CPU storage before the first reservation.
+                        var size = _layout.GetFrameByteCount(_options.Width, _options.Height);
+                        for (var i = 0; i < _frames.Length; i++)
+                        {
+                            _frames[i] = new CaptureFrame(i, size);
+                        }
+                    }
+#endif
                     Publish(encoder);
                     _ready.TrySetResult(true);
                     while (true)
@@ -417,13 +490,25 @@ namespace MajdataPlay.FFmpeg.Internal
                         }
                         try
                         {
-                            if (_layout == CapturePixelLayout.Nv12)
+#if UNITY_IOS && !UNITY_EDITOR
+                            if (UsesMetalInput)
                             {
-                                encoder.EncodeNv12(frame.Pixels, frame.FrameIndex);
+                                if (!encoder.EncodeMetal(frame.MetalTicket, frame.FrameIndex))
+                                {
+                                    Interlocked.Increment(ref _surfaceOverflows);
+                                }
                             }
                             else
+#endif
                             {
-                                encoder.Encode(frame.Pixels, frame.FrameIndex, frame.FlipVertically);
+                                if (_layout == CapturePixelLayout.Nv12)
+                                {
+                                    encoder.EncodeNv12(frame.Pixels, frame.FrameIndex);
+                                }
+                                else
+                                {
+                                    encoder.Encode(frame.Pixels, frame.FrameIndex, frame.FlipVertically);
+                                }
                             }
                             Publish(encoder);
                         }
@@ -431,6 +516,9 @@ namespace MajdataPlay.FFmpeg.Internal
                         {
                             lock (_gate)
                             {
+#if UNITY_IOS && !UNITY_EDITOR
+                                ReleaseMetal(frame);
+#endif
                                 frame._state = BufferState.Free;
                             }
                         }
@@ -454,6 +542,12 @@ namespace MajdataPlay.FFmpeg.Internal
             {
                 lock (_gate)
                 {
+#if UNITY_IOS && !UNITY_EDITOR
+                    foreach (var frame in _frames)
+                    {
+                        ReleaseMetal(frame);
+                    }
+#endif
                     _finished = true;
                     _accepting = false;
                 }

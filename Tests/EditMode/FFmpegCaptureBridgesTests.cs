@@ -123,6 +123,34 @@ namespace MajdataPlay.Tests.Plugins.FFmpeg
             Assert.That(second.Actions, Is.Empty);
         }
 
+        /// <summary>Switches transport on a single bridge and checks that each callback is removed exactly once.</summary>
+        [Test]
+        public void Route_ChangesBetweenIdentifierAndDirectTexture()
+        {
+            var log = new List<string>();
+            var bridge = new RecordingBridge("display", _ => true, log);
+            var camera = Shell<Camera>();
+            Action<RenderTargetIdentifier, CommandBuffer> action = (_, _) => { };
+            Action<RenderTexture, CommandBuffer> direct = (_, _) => { };
+            var route = new CaptureBridgeRoute();
+
+            route.MoveTo(camera, action, bridge);
+            route.MoveTo(camera, action, bridge, direct);
+            route.MoveTo(camera, action, bridge, direct);
+            Assert.That(bridge.Actions, Is.Empty);
+            Assert.That(bridge.TextureAction, Is.SameAs(direct));
+            route.MoveTo(camera, action, bridge);
+            Assert.That(bridge.TextureAction, Is.Null);
+            Assert.That(bridge.Actions, Is.EqualTo(new[] { action }));
+            route.MoveTo(camera, action, null);
+
+            Assert.That(log, Is.EqualTo(new[]
+            {
+                "display.Add", "display.Remove", "display.AddTexture",
+                "display.RemoveTexture", "display.Add", "display.Remove"
+            }));
+        }
+
         /// <summary>Checks that an action stays removable from the bridge that added it after that bridge is unregistered.</summary>
         [Test]
         public void Route_RemovesFromAddingBridgeAfterUnregistration()
@@ -196,7 +224,7 @@ namespace MajdataPlay.Tests.Plugins.FFmpeg
         }
 
         /// <summary>Records the actions that a capturer adds and removes.</summary>
-        private sealed class RecordingBridge : IFFmpegCaptureBridge
+        private sealed class RecordingBridge : IFFmpegTextureCaptureBridge
         {
             /// <summary>The name written to the call log.</summary>
             private readonly string _name;
@@ -219,6 +247,28 @@ namespace MajdataPlay.Tests.Plugins.FFmpeg
             /// <summary>Gets the actions that are currently added.</summary>
             public List<Action<RenderTargetIdentifier, CommandBuffer>> Actions { get; } =
                 new List<Action<RenderTargetIdentifier, CommandBuffer>>();
+
+            /// <summary>Gets the direct texture callback currently installed on this bridge.</summary>
+            public Action<RenderTexture, CommandBuffer>? TextureAction { get; private set; }
+
+            /// <summary>Records a direct texture subscription.</summary>
+            /// <param name="camera">The camera shell, unused.</param>
+            /// <param name="action">The callback that will be removed.</param>
+            public void AddTextureCaptureAction(Camera camera, Action<RenderTexture, CommandBuffer> action)
+            {
+                _log?.Add(_name + ".AddTexture");
+                TextureAction = action;
+            }
+
+            /// <summary>Checks that the route removes the same delegate it registered.</summary>
+            /// <param name="camera">The camera shell, unused.</param>
+            /// <param name="action">The callback to remove.</param>
+            public void RemoveTextureCaptureAction(Camera camera, Action<RenderTexture, CommandBuffer> action)
+            {
+                Assert.That(action, Is.SameAs(TextureAction));
+                _log?.Add(_name + ".RemoveTexture");
+                TextureAction = null;
+            }
 
             /// <summary>Gets or sets whether adding an action fails.</summary>
             public bool FailAdd { get; set; }

@@ -50,6 +50,14 @@ namespace MajdataPlay.FFmpeg
         private readonly EncoderOptions _options;
         /// <summary>Stores the pixel layout that every submitted frame uses.</summary>
         private readonly CapturePixelLayout _inputLayout;
+#if UNITY_IOS && !UNITY_EDITOR
+        /// <summary>Owns the iOS hardware codec. FFmpeg still owns the output stream, timestamps and muxer.</summary>
+        private VideoToolboxEncoder? _videoToolbox;
+        /// <summary>Gets or sets whether the camera has a Metal input pool ready before opening the encoder.</summary>
+        internal bool RequestMetalInput { get; set; }
+        /// <summary>Gets whether this worker accepts native Metal reservations instead of CPU pixels.</summary>
+        internal bool UsesMetalInput => RequestMetalInput && _videoToolbox != null;
+#endif
         /// <summary>Reuses the existing bounded one-second compressed bitrate estimator.</summary>
         private readonly VideoBitRateTracker _bitRateTracker = new VideoBitRateTracker();
         /// <summary>Owns the output container context.</summary>
@@ -94,7 +102,7 @@ namespace MajdataPlay.FFmpeg
         private long _encodedFrames;
         /// <summary>Counts compressed video payload bytes written to the muxer.</summary>
         private long _bytesWritten;
-        /// <summary>Indicates that the encoder and file header opened successfully.</summary>
+        /// <summary>Indicates that the encoder and output opened successfully.</summary>
         private bool _opened;
         /// <summary>Indicates that delayed packets and the output trailer were written successfully.</summary>
         private bool _completed;
@@ -221,7 +229,7 @@ namespace MajdataPlay.FFmpeg
             OpenCore(localOutputPath, outputOpener, cancellationToken);
         }
 
-        /// <summary>Validates the output, selects an encoder, creates the output file, and writes the container header.</summary>
+        /// <summary>Opens the encoder and output. VideoToolbox supplies header data with its first keyframe.</summary>
         /// <param name="localOutputPath">The local output filename.</param>
         /// <param name="outputOpener">The opener that creates the file, or null to use <see cref="FFmpegOutputFiles.Opener"/>.</param>
         /// <param name="cancellationToken">Cancellation for opening, subsequent encoding, and finalization.</param>
@@ -287,7 +295,13 @@ namespace MajdataPlay.FFmpeg
                 Check(ffmpeg.avcodec_parameters_from_context(_stream->codecpar, _codec), "Copy encoder stream parameters");
                 AllocateFrames();
                 OpenLocalFile(path, opener);
-                CheckOutput(ffmpeg.avformat_write_header(_format, null), "Write video header");
+#if UNITY_IOS && !UNITY_EDITOR
+                // VideoToolbox publishes avcC/hvcC with the first compressed keyframe.
+                if (_videoToolbox == null)
+#endif
+                {
+                    CheckOutput(ffmpeg.avformat_write_header(_format, null), "Write video header");
+                }
                 _opened = true;
                 FFmpegLog.LogInfo("[Encoder] Opened encoder=" + EncoderName + ", backend=" + EncoderType
                     + ", device=" + EncoderDevice + ", mode=" + RateControlMode + ", target=" + _options.BitRate + ", maximum=" + _codec->rc_max_rate
@@ -377,6 +391,11 @@ namespace MajdataPlay.FFmpeg
                 throw new ArgumentOutOfRangeException(nameof(frameIndex), "Frame indices must be nonnegative and strictly increasing.");
             }
 
+            if (_frame == null)
+            {
+                throw new InvalidOperationException("A Metal camera encoder does not accept CPU frames.");
+            }
+
             Check(ffmpeg.av_frame_make_writable(_frame), "Make encoder frame writable");
         }
 
@@ -406,6 +425,36 @@ namespace MajdataPlay.FFmpeg
             ReceivePackets(false);
         }
 
+#if UNITY_IOS && !UNITY_EDITOR
+        /// <summary>Hands a completed Metal conversion to VideoToolbox without mapping raw pixels.</summary>
+        /// <param name="ticket">The camera reservation, owned by the caller until submission returns.</param>
+        /// <param name="frameIndex">Timestamp in units of one recording frame.</param>
+        /// <exception cref="InvalidOperationException">The session, timestamp, GPU or encoder is invalid.</exception>
+        /// <exception cref="OperationCanceledException">The recording was cancelled.</exception>
+        /// <exception cref="IOException">The output write failed.</exception>
+        /// <exception cref="ObjectDisposedException">This instance was disposed.</exception>
+        /// <returns>True when the frame was submitted, false when no IOSurface was available.</returns>
+        internal bool EncodeMetal(IntPtr ticket, long frameIndex)
+        {
+            EnsureOpen();
+            _cancellation.ThrowIfCancellationRequested();
+            if (!UsesMetalInput || ticket == IntPtr.Zero || frameIndex <= _lastFrameIndex)
+            {
+                throw new InvalidOperationException("Invalid Metal capture reservation or timestamp.");
+            }
+
+            using var profile = FFmpegProfilerScope.Create("FFmpeg.Encoder.Metal.Submit");
+            if (!_videoToolbox!.SendMetal(ticket, frameIndex, _cancellation))
+            {
+                return false;
+            }
+            _lastFrameIndex = frameIndex;
+            Interlocked.Increment(ref _encodedFrames);
+            ReceivePackets(false);
+            return true;
+        }
+#endif
+
         /// <summary>Drains delayed encoder packets, writes the container trailer, and flushes the local output.</summary>
         /// <remarks>Repeated successful calls have no effect. Cancellation or failure leaves a partial file for the caller to handle.</remarks>
         /// <exception cref="InvalidOperationException">The encoder is not open, accessed by another thread, or draining/finalization fails.</exception>
@@ -425,6 +474,12 @@ namespace MajdataPlay.FFmpeg
             _cancellation.ThrowIfCancellationRequested();
             SendFrame(null);
             ReceivePackets(true);
+#if UNITY_IOS && !UNITY_EDITOR
+            if (_videoToolbox != null && _stream->codecpar->extradata_size == 0)
+            {
+                throw new InvalidOperationException("VideoToolbox did not produce a video keyframe.");
+            }
+#endif
             CheckOutput(ffmpeg.av_write_trailer(_format), "Write video trailer");
             ffmpeg.avio_flush(_io);
             CheckOutput(_io->error, "Flush video output");
@@ -465,7 +520,26 @@ namespace MajdataPlay.FFmpeg
                         failures.Append("VideoToolbox does not expose a checked maximum-rate setting for this format; ");
                     }
 #elif UNITY_IOS && !UNITY_EDITOR
-                    failures.Append("VideoToolbox cannot verify hardware-only encoding through this iOS FFmpeg wrapper; ");
+                    _videoToolbox = VideoToolboxEncoder.TryOpen(_options, failures);
+                    if (_videoToolbox != null)
+                    {
+                        // No libavcodec encoder is opened here. The context describes the raw
+                        // input and supplies codec parameters for the existing FFmpeg muxer.
+                        _codec = ffmpeg.avcodec_alloc_context3(null);
+                        if (_codec == null)
+                        {
+                            throw new OutOfMemoryException("Cannot allocate VideoToolbox stream parameters.");
+                        }
+
+                        _codec->codec_type = AVMediaType.AVMEDIA_TYPE_VIDEO;
+                        _codec->codec_id = codecId;
+                        _codec->pix_fmt = AVPixelFormat.AV_PIX_FMT_NV12;
+                        ConfigureVideoParameters();
+                        EncoderName = _options.Format == VideoEncodingFormat.H264 ? "h264_videotoolbox" : "hevc_videotoolbox";
+                        EncoderType = VideoEncoderType.Hardware;
+                        EncoderDevice = UsesMetalInput ? "VideoToolbox hardware (Metal zero-copy NV12)" : "VideoToolbox hardware (CPU input)";
+                        return;
+                    }
 #elif UNITY_EDITOR_LINUX || UNITY_STANDALONE_LINUX
                     if (TryGpuEncoders(failures))
                     {
@@ -687,13 +761,7 @@ namespace MajdataPlay.FFmpeg
 
             try
             {
-                _codec->width = Width;
-                _codec->height = Height;
-                _codec->time_base = new AVRational { num = 1, den = FrameRate };
-                _codec->framerate = new AVRational { num = FrameRate, den = 1 };
-                _codec->sample_aspect_ratio = new AVRational { num = 1, den = 1 };
-                _codec->gop_size = FrameRate * 2;
-                _codec->max_b_frames = 0;
+                ConfigureVideoParameters();
                 var maximumCodecThreads = name switch
                 {
                     "libx265" => 16,
@@ -702,19 +770,6 @@ namespace MajdataPlay.FFmpeg
                     _ => 128
                 };
                 _codec->thread_count = hardware ? 1 : Math.Min(_options.MaximumSoftwareThreads, maximumCodecThreads);
-                _codec->bit_rate = _options.BitRate;
-                _codec->rc_max_rate = MaximumBitRate;
-                _codec->rc_min_rate = _options.RateControlMode == VideoRateControlMode.CBR ? _options.BitRate : 0;
-                _codec->rc_buffer_size = checked((int)_codec->rc_max_rate);
-                _codec->color_range = AVColorRange.AVCOL_RANGE_MPEG;
-                _codec->colorspace = AVColorSpace.AVCOL_SPC_BT709;
-                _codec->color_primaries = AVColorPrimaries.AVCOL_PRI_BT709;
-                _codec->color_trc = AVColorTransferCharacteristic.AVCOL_TRC_IEC61966_2_1;
-                if ((_format->oformat->flags & ffmpeg.AVFMT_GLOBALHEADER) != 0)
-                {
-                    _codec->flags |= ffmpeg.AV_CODEC_FLAG_GLOBAL_HEADER;
-                }
-
                 ConfigureRateControl(name);
                 if (gpu != null)
                 {
@@ -755,6 +810,30 @@ namespace MajdataPlay.FFmpeg
                 failures.Append(candidate).Append(": ").Append(error.Message).Append("; ");
                 ReleaseCodec();
                 return false;
+            }
+        }
+
+        /// <summary>Configures the recording clock, SDR metadata and bitrate fields shared by all encoders.</summary>
+        private void ConfigureVideoParameters()
+        {
+            _codec->width = Width;
+            _codec->height = Height;
+            _codec->time_base = new AVRational { num = 1, den = FrameRate };
+            _codec->framerate = new AVRational { num = FrameRate, den = 1 };
+            _codec->sample_aspect_ratio = new AVRational { num = 1, den = 1 };
+            _codec->gop_size = FrameRate * 2;
+            _codec->max_b_frames = 0;
+            _codec->bit_rate = _options.BitRate;
+            _codec->rc_max_rate = MaximumBitRate;
+            _codec->rc_min_rate = _options.RateControlMode == VideoRateControlMode.CBR ? _options.BitRate : 0;
+            _codec->rc_buffer_size = checked((int)_codec->rc_max_rate);
+            _codec->color_range = AVColorRange.AVCOL_RANGE_MPEG;
+            _codec->colorspace = AVColorSpace.AVCOL_SPC_BT709;
+            _codec->color_primaries = AVColorPrimaries.AVCOL_PRI_BT709;
+            _codec->color_trc = AVColorTransferCharacteristic.AVCOL_TRC_IEC61966_2_1;
+            if ((_format->oformat->flags & ffmpeg.AVFMT_GLOBALHEADER) != 0)
+            {
+                _codec->flags |= ffmpeg.AV_CODEC_FLAG_GLOBAL_HEADER;
             }
         }
 
@@ -1085,6 +1164,18 @@ namespace MajdataPlay.FFmpeg
         /// <exception cref="NotSupportedException">The encoder input format is neither YUV420P nor NV12.</exception>
         private void AllocateFrames()
         {
+#if UNITY_IOS && !UNITY_EDITOR
+            if (UsesMetalInput)
+            {
+                _packet = ffmpeg.av_packet_alloc();
+                if (_packet == null)
+                {
+                    throw new OutOfMemoryException("Cannot allocate VideoToolbox packet.");
+                }
+
+                return;
+            }
+#endif
             var cpuFormat = _hardwareFrames != null ? AVPixelFormat.AV_PIX_FMT_NV12 : _codec->pix_fmt;
             if (!CaptureFrameConverter.Supports(cpuFormat))
             {
@@ -1183,6 +1274,20 @@ namespace MajdataPlay.FFmpeg
         /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
         private void SendFrame(AVFrame* frame)
         {
+#if UNITY_IOS && !UNITY_EDITOR
+            if (_videoToolbox != null)
+            {
+                if (frame == null)
+                {
+                    _videoToolbox.Flush();
+                }
+                else
+                {
+                    _videoToolbox.Send(frame);
+                }
+                return;
+            }
+#endif
             while (true)
             {
                 _cancellation.ThrowIfCancellationRequested();
@@ -1221,7 +1326,26 @@ namespace MajdataPlay.FFmpeg
                 int result;
                 using (FFmpegProfilerScope.Create(EncoderType == VideoEncoderType.Hardware ? "FFmpeg.Encoder.Hardware.ReceivePacket" : "FFmpeg.Encoder.Software.ReceivePacket"))
                 {
-                    result = ffmpeg.avcodec_receive_packet(_codec, _packet);
+#if UNITY_IOS && !UNITY_EDITOR
+                    if (_videoToolbox != null)
+                    {
+                        if (_videoToolbox.Receive(_stream->codecpar, _packet))
+                        {
+                            CheckOutput(ffmpeg.avformat_write_header(_format, null), "Write VideoToolbox header");
+                        }
+
+                        if (_packet->size == 0)
+                        {
+                            return count;
+                        }
+
+                        result = 0;
+                    }
+                    else
+#endif
+                    {
+                        result = ffmpeg.avcodec_receive_packet(_codec, _packet);
+                    }
                 }
 
                 if (result == ffmpeg.AVERROR_EOF)
@@ -1427,6 +1551,10 @@ namespace MajdataPlay.FFmpeg
         /// <summary>Releases one codec candidate and its optional hardware device and frame pool.</summary>
         private void ReleaseCodec()
         {
+#if UNITY_IOS && !UNITY_EDITOR
+            _videoToolbox?.Dispose();
+            _videoToolbox = null;
+#endif
             var codec = _codec;
             _codec = null;
             if (codec != null)

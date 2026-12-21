@@ -76,7 +76,7 @@ namespace MajdataPlay.FFmpeg
         /// <remarks>This value is not serialized. The encoder still applies <see cref="HardwareFallbackRoute"/> to a supplied list.</remarks>
         internal IReadOnlyList<HardwareGpu>? HardwareGpus { get; set; }
         /// <summary>Gets or sets the maximum FFmpeg software codec worker count and RGBA color-converter worker count, between 1 and 128.</summary>
-        /// <remarks>This controls codec and converter workers, not all auxiliary threads created by an external library or driver. Hardware encoders still convert captured frames on the CPU.</remarks>
+        /// <remarks>This controls codec and converter workers, not all auxiliary threads created by an external library or driver. Native Metal input and GPU-converted NV12 require no CPU conversion workers.</remarks>
         [field: SerializeField]
         public int MaximumSoftwareThreads { get; set; } = Math.Min(Environment.ProcessorCount, 8);
         /// <summary>Gets or sets the requested compressed video format.</summary>

@@ -1,8 +1,25 @@
 # 本机验证结果
 
-> 本记录写于从 MajdataPlay 拆分之前；仓库内路径已按本仓库布局换算（对照见根目录 [MIGRATION.md](../../../MIGRATION.md)），`Assets/StreamingAssets/...` 媒体及 MajdataPlay 自身的脚本、模块仍指 MajdataPlay 仓库。
+> 2026-10 的记录写于从 MajdataPlay 拆分之前；仓库内路径已按本仓库布局换算（对照见根目录 [MIGRATION.md](../../../MIGRATION.md)），`Assets/StreamingAssets/...` 媒体及 MajdataPlay 自身的脚本、模块仍指 MajdataPlay 仓库。
 
-最近验证日期：2026-10-26；此前 Android SAF 验证执行于 2026-10-12，渲染验证执行于 2026-10-07，跨平台矩阵执行于 2026-10-03。Windows / Unity 6000.3.17f1 / AMD Radeon RX 580 2048SP；Linux 使用本机 WSL Ubuntu 24.04；Android 真机为 Mi MIX 2S / Android 15 API 35 / Adreno 630 / Vulkan 1.1.128；Apple 构建测试使用用户提供的 Mac mini M4。当前 Windows/Linux/Android 图形桥接 ABI 为 **4**，Apple 保持 **2**；下方 ABI2/3 的记录为此前版本实测。
+此前验证日期：2026-10-26；此前 Android SAF 验证执行于 2026-10-12，渲染验证执行于 2026-10-07，跨平台矩阵执行于 2026-10-03。Windows / Unity 6000.3.17f1 / AMD Radeon RX 580 2048SP；Linux 使用本机 WSL Ubuntu 24.04；Android 真机为 Mi MIX 2S / Android 15 API 35 / Adreno 630 / Vulkan 1.1.128；Apple 构建测试使用用户提供的 Mac mini M4。当前 Windows/Linux/Android 图形桥接 ABI 为 **4**，Apple 保持 **2**；下方 ABI2/3 的记录为此前版本实测。
+
+## 2026-12-21 · iOS VideoToolbox 和 Metal 相机录制
+
+在 iPhone 13 Pro（A15，iOS 18.7.8）上运行 [iOS 录制验收](README.md#ios-videotoolbox-与-metal-相机录制)。使用 Unity 6000.3.17f1、iOS ARM64、IL2CPP、Xcode 27.3 Release 独立测试包。主项目基线为 MajdataPlay `96c0bb4c5`，包含本次更新的 MRP 纹理捕获桥。每组均使用 1170×2532、120 FPS、8 个采集槽位，循环硬解 1280×720@30 测试视频，叠加移动色条。目标码率 4 Mbps，VBR 上限 32 Mbps。软件参考使用 libx264 的 8 个工作线程。
+
+| 35 秒录制 | 应用 CPU | 屏幕换帧/秒 | 成片帧/秒 | 视频包 | 缺少相机画面的周期 | 采集槽位占满 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| H.264 VBR 软件 | 207.03% | 119.11 | 119.09 | 4169 | 5 | 27 |
+| H.264 VBR 硬件 | 57.16% | 119.11 | 114.52 | 4009 | 3 | 189 |
+| H.264 CBR 硬件 | 51.22% | 119.05 | 119.97 | 4200 | 1 | 0 |
+| HEVC VBR 硬件 | 63.45% | 119.17 | 119.94 | 4199 | 2 | 0 |
+
+- 用 `xcrun xctrace record` 的 Time Profiler、Display、Thermal State 采样，并用 `xctrace export` 导出。CPU 是录制开始后第 5 至 22 秒的 `ProcessCPUUsage` 平均值，每个核心满载为 100%。屏幕数据来自同一窗口内置屏幕的 `displayed-surfaces-interval`。四组热状态均为 Nominal。视频帧率按完整 MP4 的视频包数与视频轨时长计算。
+- 同设置 H.264 VBR 的应用 CPU 下降约 72%，屏幕平均换帧率相同。硬编未稳定录满 120 FPS。155.02 秒的 H.264 VBR 持续测试写入 17651 帧，实际 113.87 FPS，有 7 个源间隙和 943 次采集槽位占满。第 6 至 20 秒、第 98 至 118 秒的热状态均为 Nominal，最大视频包间隔为 25 ms。
+- 硬编均核实 VideoToolbox 硬件状态和 Metal 直连。用 `iOS/verify.py` 验证四组及长录制的成片解码、颜色方向、PTS、音轨格式与时长。另通过暂停、取消、重启、CPU RGBA 输入的 H.264 和 HEVC 编码、非对齐行与时间戳缺口检查。合成静音经过 FFmpeg AAC 封装，没有使用真机 BASS 音轨。
+- Mac M4 原生 ASan/UBSan 测试覆盖迟到事件、槽位上限、GPU 完成前释放预约和两个编码器的 360 帧排空。主项目相关 Unity EditMode 149 项、PlayMode 18 项通过。托管 FFmpegValidation 399 项、FFmpegGameValidation 95 项通过。
+- 以上使用真实 MRP 和合成场景，未运行完整游戏谱面。没有验证旧版 iOS 的编码器 ID 选择分支、其他型号设备、真机触摸和游戏音频。没有验证每个滑动时间窗口的峰值码率。
 
 ## 2026-10-26：托管 MediaCodec CBR 选择修复
 

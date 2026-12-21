@@ -42,14 +42,14 @@ namespace MajdataPlay.FFmpeg
         BottomFirst
     }
 
-    /// <summary>Records a Camera through bounded GPU readbacks and a background FFmpeg encoder.</summary>
+    /// <summary>Records a Camera through bounded GPU reservations and a background encoder.</summary>
     /// <remarks>
     /// Call component APIs on the Unity main thread. Events are raised on that thread.
     /// SRP display output uses the first bridge registered with <see cref="FFmpegCaptureBridges"/> that supports the active
     /// pipeline, otherwise Core RP's CameraCaptureBridge. Explicit targets are copied after end-context rendering.
     /// Built-in uses the camera's post-render callback. Custom pipelines must execute bridge actions or
     /// raise end-camera and end-context callbacks for explicit targets. Recording includes camera output,
-    /// excluding audio and Screen Space Overlay canvases. Hardware encoding still uses CPU pixel readback.
+    /// excluding audio and Screen Space Overlay canvases. Compatible iOS Metal cameras can submit NV12 surfaces directly to VideoToolbox.
     /// </remarks>
     [DisallowMultipleComponent]
     [AddComponentMenu("Video/FFmpeg Camera Capturer")]
@@ -93,6 +93,8 @@ namespace MajdataPlay.FFmpeg
         private EncoderOptions? _activeOptions;
         /// <summary>Reuses the SRP capture action between sessions.</summary>
         private Action<RenderTargetIdentifier, CommandBuffer>? _captureAction;
+        /// <summary>Receives the resolved texture for direct native recording when the pipeline exposes it.</summary>
+        private Action<RenderTexture, CommandBuffer>? _textureAction;
         /// <summary>Identifies the Unity thread allowed to control this component.</summary>
         private int _mainThread;
         /// <summary>Assigns strictly increasing frame timestamps to renders and counts frame periods without a render.</summary>
@@ -147,7 +149,9 @@ namespace MajdataPlay.FFmpeg
         /// </remarks>
         public bool PreferGpuColorConversion { get => _preferGpuColorConversion; set => _preferGpuColorConversion = value; }
         /// <summary>Gets whether the active or last recording converts RGBA to NV12 on the GPU, or false before recording starts.</summary>
-        public bool UsesGpuColorConversion => _session?.PixelLayout == CapturePixelLayout.Nv12;
+        public bool UsesGpuColorConversion => UsesMetalInput || _session?.PixelLayout == CapturePixelLayout.Nv12;
+        /// <summary>Gets whether the current or last recording uses direct Metal to VideoToolbox input without pixel readback.</summary>
+        public bool UsesMetalInput => _session?.UsesMetalInput == true;
         /// <summary>Gets the current recording state.</summary>
         public CameraCaptureState State { get; private set; }
         /// <summary>Gets whether new rendered camera frames are being captured.</summary>
@@ -207,12 +211,12 @@ namespace MajdataPlay.FFmpeg
         public int FrameRate => _activeOptions?.FrameRate ?? 0;
         /// <summary>Gets the number of frame-rate intervals omitted during capture.</summary>
         /// <remarks>It is the sum of <see cref="SourceGapFrames"/> and <see cref="BufferOverflowFrames"/>.</remarks>
-        public long DroppedFrames => _timeline.SourceGapFrames + _bufferOverflowFrames;
+        public long DroppedFrames => _timeline.SourceGapFrames + BufferOverflowFrames;
         /// <summary>Gets the number of frame-rate intervals in which the camera rendered no frame, because it rendered slower than <see cref="FrameRate"/>.</summary>
         public long SourceGapFrames => _timeline.SourceGapFrames;
-        /// <summary>Gets the number of rendered frames discarded because GPU readback and encoding held every capture buffer.</summary>
+        /// <summary>Gets renders discarded because the capture slots or native surface pool were full.</summary>
         /// <remarks>A nonzero value during steady rendering means <see cref="BufferedFrameLimit"/> is too small or the encoder is too slow.</remarks>
-        public long BufferOverflowFrames => _bufferOverflowFrames;
+        public long BufferOverflowFrames => _bufferOverflowFrames + (_session?.SurfaceOverflows ?? 0);
         /// <summary>Gets elapsed recording time in seconds, excluding initialization, recording pauses, and finalization.</summary>
         public double TimeSeconds => _clock.Elapsed.TotalSeconds;
 
@@ -244,11 +248,6 @@ namespace MajdataPlay.FFmpeg
             if (camera == null)
             {
                 throw new InvalidOperationException("Assign TargetCamera or attach the capturer to a Camera.");
-            }
-
-            if (!SystemInfo.supportsAsyncGPUReadback)
-            {
-                throw new NotSupportedException("This graphics device does not support asynchronous GPU readback.");
             }
 
             if (string.IsNullOrWhiteSpace(outputPath))
@@ -297,11 +296,11 @@ namespace MajdataPlay.FFmpeg
             try
             {
                 var resources = new CaptureResources(options, _bufferedFrameLimit,
-                    _readbackOrientation != CameraReadbackOrientation.TopFirst, _preferGpuColorConversion);
+                    _readbackOrientation != CameraReadbackOrientation.TopFirst, _preferGpuColorConversion, camera);
                 try
                 {
                     session = new VideoEncodeSession(path, outputOpener, options, _bufferedFrameLimit, resources.PixelLayout,
-                        cancellationToken);
+                        cancellationToken, resources.HasMetalPool);
                     _session = session;
                     resources.Session = session;
                 }
@@ -330,6 +329,7 @@ namespace MajdataPlay.FFmpeg
                     return;
                 }
 
+                resources.Activate(options, session.UsesMetalInput);
                 if (_captureAction == null)
                 {
                     var reference = new WeakReference<FFmpegCameraCapturer>(this);
@@ -338,6 +338,13 @@ namespace MajdataPlay.FFmpeg
                         if (reference.TryGetTarget(out var capturer) && capturer != null)
                         {
                             capturer.Capture(source, commands);
+                        }
+                    };
+                    _textureAction = (texture, commands) =>
+                    {
+                        if (reference.TryGetTarget(out var capturer) && capturer != null)
+                        {
+                            capturer.Capture(texture, commands, texture);
                         }
                     };
                 }
@@ -497,7 +504,7 @@ namespace MajdataPlay.FFmpeg
             var commands = _resources.Commands;
             SetCaptureBridge(false);
             commands.Clear();
-            Capture(BuiltinRenderTextureType.CameraTarget, commands);
+            Capture(BuiltinRenderTextureType.CameraTarget, commands, camera.targetTexture);
             Graphics.ExecuteCommandBuffer(commands);
         }
 
@@ -541,7 +548,7 @@ namespace MajdataPlay.FFmpeg
 
             var commands = _resources.Commands;
             commands.Clear();
-            Capture(texture, commands);
+            Capture(texture, commands, texture);
             Graphics.ExecuteCommandBuffer(commands);
         }
 
@@ -559,20 +566,21 @@ namespace MajdataPlay.FFmpeg
 
             // The route removes the action from the bridge that added it through the retained camera reference, so a registered
             // bridge can unregister a destroyed camera; Core RP's own null guard keeps its existing destroyed-camera behavior.
-            _captureBridge.MoveTo(camera, action, target);
+            _captureBridge.MoveTo(camera, action, target, UsesMetalInput ? _textureAction : null);
         }
 
-        /// <summary>Records a scaled RGBA copy and asynchronous readback into the renderer's command stream.</summary>
+        /// <summary>Records one camera conversion into the renderer's command stream.</summary>
         /// <param name="source">The renderer-provided final camera color target.</param>
         /// <param name="commands">The command buffer that executes after the camera renders.</param>
-        private void Capture(RenderTargetIdentifier source, CommandBuffer commands)
+        /// <param name="texture">Resolved texture for Metal, or null for identifier-only bridges.</param>
+        private void Capture(RenderTargetIdentifier source, CommandBuffer commands, RenderTexture? texture = null)
         {
             if (!IsRecording || _resources == null || _session == null || _activeOptions == null)
             {
                 return;
             }
 
-            // Covers reservation and command recording; the GPU copy, conversion and readback run later on the render thread.
+            // Covers reservation and command recording. Pixel processing runs later on the render thread.
             using var profile = FFmpegProfilerScope.Create("FFmpeg.Capturer.Capture");
             var unityFrame = Time.frameCount;
             if (unityFrame == _lastCaptureFrame)
@@ -604,7 +612,7 @@ namespace MajdataPlay.FFmpeg
 
             var viewport = GraphicsSettings.currentRenderPipeline == null && _activeCamera != null && _activeCamera.targetTexture == null
                 ? _activeCamera.rect : new Rect(0, 0, 1, 1);
-            _resources.Record(source, commands, frame, viewport);
+            _resources.Record(source, commands, frame, viewport, texture);
         }
 
         /// <summary>Detaches render hooks without changing the camera's target or viewport.</summary>
@@ -642,6 +650,12 @@ namespace MajdataPlay.FFmpeg
             FFmpegLog.LogInfo("[Capturer] Recorded " + EncodedFrames + " frames at " + FrameRate + " fps; " + _timeline.SourceGapFrames
                 + " frame periods had no camera render and " + _bufferOverflowFrames + " renders found all " + _session.Capacity
                 + " capture buffers busy (peak " + _session.PeakReservedFrames + " reserved).");
+#if UNITY_IOS && !UNITY_EDITOR
+            if (_session.SurfaceOverflows > 0)
+            {
+                FFmpegLog.LogWarning($"[Capturer] The IOSurface pool dropped {_session.SurfaceOverflows} additional renders.");
+            }
+#endif
             var error = _session.Error;
             if (error != null && !(error is OperationCanceledException))
             {
@@ -684,6 +698,12 @@ namespace MajdataPlay.FFmpeg
         {
             /// <summary>Owns one GPU copy and cached callback per bounded frame slot.</summary>
             private readonly ReadbackSlot[] _slots;
+#if UNITY_IOS && !UNITY_EDITOR
+            /// <summary>Owns the Metal pool until the camera detaches. Render events independently retain their inputs.</summary>
+            private MetalCapture? _metal;
+#endif
+            /// <summary>Gets whether the encoder should request direct Metal input on startup.</summary>
+            public bool HasMetalPool { get; }
             /// <summary>Converts captures to NV12 before readback, or null when slots read back RGBA for CPU conversion.</summary>
             private readonly CaptureGpuConverter? _gpuConverter;
             /// <summary>Stores the texture format requested from every readback.</summary>
@@ -712,29 +732,43 @@ namespace MajdataPlay.FFmpeg
             /// <param name="capacity">The simultaneous capture limit.</param>
             /// <param name="flipVertically">Whether the captured rows are bottom-first.</param>
             /// <param name="preferGpuConversion">Whether to convert to NV12 on the GPU when the device supports it.</param>
-            /// <exception cref="NotSupportedException">The graphics device cannot create a capture target.</exception>
-            public CaptureResources(EncoderOptions options, int capacity, bool flipVertically, bool preferGpuConversion)
+            /// <param name="camera">The camera supplying the output texture or display capture route.</param>
+            /// <exception cref="NotSupportedException">The graphics device has no usable transport.</exception>
+            public CaptureResources(EncoderOptions options, int capacity, bool flipVertically, bool preferGpuConversion, Camera camera)
             {
                 FlipVertically = flipVertically;
                 _slots = new ReadbackSlot[capacity];
                 try
                 {
-                    if (preferGpuConversion)
+#if UNITY_IOS && !UNITY_EDITOR
+                    var direct = camera.targetTexture != null
+                        ? camera.targetTexture.antiAliasing == 1 && camera.targetTexture.dimension == TextureDimension.Tex2D
+                        : FFmpegCaptureBridges.Resolve(GraphicsSettings.currentRenderPipeline) is IFFmpegTextureCaptureBridge;
+                    if (preferGpuConversion && direct)
                     {
-                        _gpuConverter = CaptureGpuConverter.TryCreate(options.Width, options.Height, flipVertically, out var reason);
-                        if (_gpuConverter == null)
+                        _metal = MetalCapture.TryCreate(options, flipVertically);
+                        HasMetalPool = _metal != null;
+                    }
+#endif
+                    if (!HasMetalPool && !SystemInfo.supportsAsyncGPUReadback)
+                    {
+                        throw new NotSupportedException("This graphics device has no usable camera capture transport.");
+                    }
+
+                    if (preferGpuConversion && SystemInfo.supportsAsyncGPUReadback)
+                    {
+                        _gpuConverter = CaptureGpuConverter.TryCreate(options.Width, options.Height, flipVertically, out var reason,
+                            deferAllocation: HasMetalPool);
+                        if (_gpuConverter == null && !HasMetalPool)
                         {
                             FFmpegLog.LogInfo("[Capturer] Converting captures on the CPU because " + reason + ".");
                         }
                     }
 
                     _readbackFormat = _gpuConverter != null ? CaptureGpuConverter.ReadbackFormat : TextureFormat.RGBA32;
-                    for (var i = 0; i < capacity; i++)
+                    if (!HasMetalPool)
                     {
-                        var texture = _gpuConverter != null ? _gpuConverter.CreateTarget()
-                            : CaptureGpuConverter.CreateRgbaTarget(options.Width, options.Height)
-                                ?? throw new NotSupportedException("Cannot create the camera's RGBA8 capture target.");
-                        _slots[i] = new ReadbackSlot(this, texture);
+                        AllocateReadbacks(options);
                     }
                 }
                 catch
@@ -744,13 +778,70 @@ namespace MajdataPlay.FFmpeg
                 }
             }
 
+            /// <summary>Finalizes transport selection after hardware negotiation but before hooking the camera.</summary>
+            /// <param name="options">The validated recording dimensions.</param>
+            /// <param name="usesMetal">Whether the encoder accepts native Metal tickets.</param>
+            /// <exception cref="NotSupportedException">A software fallback cannot allocate readback targets.</exception>
+            public void Activate(EncoderOptions options, bool usesMetal)
+            {
+#if UNITY_IOS && !UNITY_EDITOR
+                if (usesMetal)
+                {
+                    _gpuConverter?.Dispose();
+                    FFmpegLog.LogInfo("[Capturer] Metal zero-copy: resolved color to IOSurface NV12, no CPU readback.");
+                }
+                else if (_metal != null)
+                {
+                    _metal.Dispose();
+                    _metal = null;
+                    AllocateReadbacks(options);
+                }
+#endif
+            }
+
+            /// <summary>Allocates the readback targets only when a CPU transfer is necessary.</summary>
+            /// <param name="options">Output dimensions for the fixed slot pool.</param>
+            /// <exception cref="NotSupportedException">The graphics device cannot read camera pixels.</exception>
+            private void AllocateReadbacks(EncoderOptions options)
+            {
+                if (!SystemInfo.supportsAsyncGPUReadback)
+                {
+                    throw new NotSupportedException("The fallback encoder requires asynchronous GPU readback.");
+                }
+
+                for (var i = 0; i < _slots.Length; i++)
+                {
+                    var texture = _gpuConverter != null ? _gpuConverter.CreateTarget()
+                        : CaptureGpuConverter.CreateRgbaTarget(options.Width, options.Height)
+                            ?? throw new NotSupportedException("Cannot create the camera's RGBA8 capture target.");
+                    _slots[i] = new ReadbackSlot(this, texture);
+                }
+            }
+
             /// <summary>Adds GPU commands for a reserved buffer.</summary>
             /// <param name="source">The final camera color texture.</param>
             /// <param name="commands">The renderer's execution buffer.</param>
             /// <param name="frame">The corresponding session reservation.</param>
             /// <param name="viewport">The normalized camera region within the source render target.</param>
-            public void Record(RenderTargetIdentifier source, CommandBuffer commands, VideoEncodeSession.CaptureFrame frame, Rect viewport)
+            /// <param name="texture">Live resolved camera color on the direct Metal route.</param>
+            public void Record(RenderTargetIdentifier source, CommandBuffer commands, VideoEncodeSession.CaptureFrame frame, Rect viewport,
+                RenderTexture? texture)
             {
+#if UNITY_IOS && !UNITY_EDITOR
+                if (_metal != null)
+                {
+                    try
+                    {
+                        Session!.QueueMetal(frame, _metal.Record(texture, commands));
+                    }
+                    catch (Exception error)
+                    {
+                        Session!.CompleteReadback(frame, false);
+                        Session.Fail(error);
+                    }
+                    return;
+                }
+#endif
                 var slot = _slots[frame.Slot];
                 slot.Frame = frame;
                 _pending++;
@@ -807,6 +898,10 @@ namespace MajdataPlay.FFmpeg
                     Destroy(slot.Texture);
                 }
 
+#if UNITY_IOS && !UNITY_EDITOR
+                _metal?.Dispose();
+                _metal = null;
+#endif
                 _gpuConverter?.Dispose();
                 Commands.Dispose();
                 _releasedCompletion.TrySetResult(true);

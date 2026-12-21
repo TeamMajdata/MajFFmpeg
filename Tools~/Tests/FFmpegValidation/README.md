@@ -617,3 +617,53 @@ MediaCodec 模式与目标码率为请求值。实测码率会记录在日志中
 运行前须解锁设备并保持屏幕亮起，否则 Unity 可能无法进入测试脚本。Player 使用独立包名 `net.majdata.ffmpegencoder.validation`。ADB 脚本保存设备报告、插件日志（`SmokeLogSink`）和实际 MP4 到 APK 旁的 `encoder-device-*`。这是生产托管编码/转换/封装与 IL2CPP 的实机验证，输入为合成 CPU RGBA；Camera 渲染、GPU 回读、音频混流和持续 120 fps 吞吐需单独验证。
 
 设备只支持 HEVC/CBR 时，可使用 `-Format HEVC -StandardSizeOnly` 验证硬件 CBR。对于已知 H.264 不支持 CBR 的设备，`-Format H264 -StandardSizeOnly -ExpectCbrSoftwareFallback` 要求 CBR 明确以“bitrate mode unsupported”为原因回退至 libx264，VBR 仍必须使用硬件；避免把未知原因回退计为通过。
+
+## iOS VideoToolbox 与 Metal 相机录制
+
+在安装了 iOS Build Support 的 Unity 6000.3.17f1、Xcode、Git LFS、带 libx264 的 ffmpeg 和 Python 3 环境下，从 MajFFmpeg 根目录执行。插件独立检出时设置 `MAJDATAPLAY_ROOT` 指向包含新版 `MajRenderPipelineFFmpegCaptureBridge` 的 MajdataPlay。以下脚本在 `.work` 创建隔离工程，仅使用生产插件、MRP、宿主捕获桥和合成素材。测试包名为 `net.majdata.majffmpeg.recordingtest`，不替换游戏。
+
+```bash
+git lfs pull -I 'Native/iOS/**,Native/macOS/**'
+bash Tools~/Tests/FFmpegValidation/run-ios-native.sh ios-arm64
+bash Tools~/Tests/FFmpegValidation/run-ios-recording.sh
+```
+
+将输出的验证目录记为 `$work`。用 Xcode 打开 `$work/Export/Unity-iPhone.xcodeproj`，选择已登记的 iPhone 和开发团队，使用 Release 配置编译安装。也可在已有开发描述文件的环境下执行以下命令，其中 `$device` 是设备 UDID，`$team` 是 Apple Team ID。
+
+```bash
+xcodebuild -project "$work/Export/Unity-iPhone.xcodeproj" -scheme Unity-iPhone \
+  -configuration Release -destination "id=$device" -derivedDataPath "$work/DerivedData" \
+  DEVELOPMENT_TEAM="$team" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" build
+xcrun devicectl device install app -d "$device" "$work/DerivedData/Build/Products/Release-iphoneos/MajFFmpegTest.app"
+bundle=net.majdata.majffmpeg.recordingtest
+DEVICECTL_CHILD_FFU_SMOKE_MODE=suite xcrun devicectl device process launch -d "$device" --terminate-existing "$bundle"
+```
+
+在手机保持解锁、应用处于前台的情况下运行。通过下面的命令读取设备报告，确认本轮 `*-diagnostics.log` 内出现 `[AppleSmoke] PASS` 后再启动下一轮。测试文件有唯一前缀，不覆盖已有输出。使用与模式相同的全新目标目录保存每次运行结果。
+
+```bash
+xcrun devicectl device info files -d "$device" --domain-type appDataContainer \
+  --domain-identifier "$bundle" --subdirectory Documents
+xcrun devicectl device copy from -d "$device" --domain-type appDataContainer \
+  --domain-identifier "$bundle" --source Documents --destination "$work/movies"
+python3 Tools~/Tests/FFmpegValidation/iOS/verify.py "$work/movies/"*.mp4
+```
+
+- `suite` 用红色上半、蓝色下半和移动绿色条纹验证 H.264 VBR、HEVC VBR、H.264 CBR、暂停与恢复、取消后的重启、视频 MKV 加 48 kHz 立体声静音的 MP4 封装。还以 322×192 的 RGBA 输入检查独立编码器、非对齐行跨度、60 帧排空和三帧 PTS 缺口。需要设备支持这些组合；硬编不能回退通过。
+- 将 `FFU_SMOKE_MODE` 设为 `hardware`、`software` 分别录制同一段 35 秒的 H.264 VBR 视频（1170×2532@120、4/32 Mbps、8 槽、软件参考 8 线程）。这两种模式以及 `cbr`（H.264 CBR）、`hevc`（HEVC VBR）、`long`（155 秒 H.264 VBR）还要求同时硬解循环的 1280×720@30 H.264 背景。使用 devicectl 启动时按上面的写法给变量名加 `DEVICECTL_CHILD_` 前缀。
+- `verify.py` 用 ffprobe 检查视频包、关键帧、严格递增时间戳、分辨率、色彩范围、AAC 参数和音视频时长，再通过 ffmpeg 解码并定期检查颜色与方向。取消产生的部分 MKV 不进入成片检查。
+- 在录制期间使用 Instruments Time Profiler、Display 和 Thermal State 对比同长度窗口。显示帧间隔来自内置屏幕换帧时间，录制帧数来自成片包数和采集日志。两个指标分别统计。测试使用合成画面和静音，不覆盖实际谱面逻辑、BASS 或触摸输入。
+
+在支持 H.264 与 HEVC 硬编的 Apple silicon Mac 上可以独立运行原生生命周期检查。此检查使用真实 GPU 与 VideoToolbox，直接提交 Metal 命令，可在提交前取消预约以验证资源存活期。它不启动 Unity，也不能代替 iOS Player。
+
+```bash
+classes="/Applications/Unity/Hub/Editor/6000.3.17f1/PlaybackEngines/iOSSupport/Trampoline/Classes"
+output=Tools~/Tests/FFmpegValidation/.work
+mkdir -p "$output"
+xcrun clang++ -std=c++17 -fobjc-arc -Wall -Wextra -Werror -g -O1 \
+  -fno-omit-frame-pointer -fsanitize=address,undefined \
+  -IRecording/Runtime/iOS -I"$classes" -framework Foundation -framework Metal \
+  -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework CoreFoundation \
+  Tools~/Tests/FFmpegValidation/iOS/MetalCaptureLifetime.mm -o "$output/MetalCaptureLifetime"
+"$output/MetalCaptureLifetime"
+```
