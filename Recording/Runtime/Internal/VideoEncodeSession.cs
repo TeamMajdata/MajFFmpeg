@@ -420,7 +420,7 @@ namespace MajdataPlay.FFmpeg.Internal
         }
 
         /// <summary>Releases a submitted or abandoned render ticket exactly once.</summary>
-        /// <param name="frame">The slot being recycled under the session lock.</param>
+        /// <param name="frame">A slot owned by the worker, or any slot under the session lock while finishing.</param>
         private static void ReleaseMetal(CaptureFrame frame)
         {
             if (frame.MetalTicket != IntPtr.Zero)
@@ -501,11 +501,13 @@ namespace MajdataPlay.FFmpeg.Internal
                         }
                         finally
                         {
+#if UNITY_IOS && !UNITY_EDITOR
+                            // The worker owns the slot here. Retiring its surface outside the lock keeps the Unity thread's
+                            // next reservation from waiting for CoreVideo.
+                            ReleaseMetal(frame);
+#endif
                             lock (_gate)
                             {
-#if UNITY_IOS && !UNITY_EDITOR
-                                ReleaseMetal(frame);
-#endif
                                 frame._state = BufferState.Free;
                             }
                         }
