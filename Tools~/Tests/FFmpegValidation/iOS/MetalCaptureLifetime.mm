@@ -4,6 +4,8 @@
 #include "MajVideoToolbox.mm"
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
+#include <vector>
 
 extern "C" void UnityRegisterPlugin(void (*)(IUnityInterfaces*), void (*)()) {}
 
@@ -41,6 +43,49 @@ static void CheckRetirement(const PoolHandle& pool, id<MTLTexture> input, id<MTL
         assert(!Find(token, false));
         assert(command.status == MTLCommandBufferStatusCompleted);
     }
+}
+
+// A software codec reads the converted planes in place on the worker.
+static void CheckMapping(PoolHandle pool, id<MTLDevice> device, id<MTLCommandQueue> queue) {
+    auto description = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                          width:pool->width height:pool->height mipmapped:NO];
+    description.storageMode = MTLStorageModeShared;
+    auto image = [device newTextureWithDescriptor:description];
+    // Bottom-first camera rows: the stored first half is the blue lower half of the picture.
+    std::vector<uint32_t> colors(pool->width * pool->height, 0xffff0000u);
+    std::fill_n(colors.begin(), colors.size() / 2, 0xff0000ffu);
+    [image replaceRegion:MTLRegionMake2D(0, 0, pool->width, pool->height) mipmapLevel:0
+               withBytes:colors.data() bytesPerRow:pool->width * 4];
+
+    const uint8_t* y = nullptr;
+    const uint8_t* uv = nullptr;
+    int yStride = 0, uvStride = 0;
+    auto token = ffu_vt_metal_reserve(&pool, (__bridge void*)image, 1);
+    assert(ffu_vt_metal_wait(token) == GpuPending);
+    assert(ffu_vt_metal_map(token, &y, &yStride, &uv, &uvStride) == GpuPending);
+    auto command = [queue commandBuffer];
+    Convert(Find(token, true), command);
+    [command commit];
+    int status = GpuPending;
+    for (int attempt = 0; attempt < 250 && status == GpuPending; ++attempt) status = ffu_vt_metal_wait(token);
+    assert(status == 0);
+    assert(ffu_vt_metal_map(token, &y, &yStride, &uv, &uvStride) == 0);
+    assert(yStride >= pool->width && uvStride >= pool->width);
+    auto near = [](int actual, int expected) { return std::abs(actual - expected) <= 1; };
+    for (int row : {0, pool->height / 2 - 4, pool->height / 2 + 4, pool->height - 1}) {
+        // Limited-range BT.709: red is 63/102/240, blue is 32/240/118.
+        const bool red = row < pool->height / 2;
+        for (int x : {0, pool->width - 2}) {
+            const auto* chroma = uv + row / 2 * uvStride + x;
+            assert(near(y[row * yStride + x], red ? 63 : 32));
+            assert(near(chroma[0], red ? 102 : 240) && near(chroma[1], red ? 240 : 118));
+        }
+    }
+    assert(ffu_vt_metal_unmap(token) == 0);
+    ffu_vt_metal_release(token);
+    assert(ffu_vt_metal_wait(token) == InvalidInput);
+    assert(ffu_vt_metal_map(token, &y, &yStride, &uv, &uvStride) == InvalidInput);
+    assert(ffu_vt_metal_unmap(token) == InvalidInput);
 }
 
 static void CheckStream(PoolHandle pool, id<MTLTexture> input, id<MTLCommandQueue> queue, bool hevc) {
@@ -97,8 +142,9 @@ int main() {
         auto input = [device newTextureWithDescriptor:description];
         assert(input && queue);
         CheckRetirement(pool, input, queue);
+        CheckMapping(pool, device, queue);
         CheckStream(pool, input, queue, false);
         CheckStream(pool, input, queue, true);
-        puts("PASS: stale events, saturation, GPU retirement, 360 hardware frames, drain and PTS gaps");
+        puts("PASS: stale events, saturation, GPU retirement, mapped planes, 360 hardware frames, drain and PTS gaps");
     }
 }

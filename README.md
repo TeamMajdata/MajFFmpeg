@@ -224,7 +224,7 @@ Android Player 在主线程的 Prepare 和重新创建回退会话时初始化 n
 
 `FFmpegCameraCapturer` 录制指定 Camera 的视频画面，无音频。SRP 的显示输出通过捕获桥取得：先用宿主经 `FFmpegCaptureBridges.Register` 注册、且 `Supports` 接受当前管线资产的第一个 `IFFmpegCaptureBridge`，没有时使用 Core RP 的 `CameraCaptureBridge`（URP、HDRP）；同一相机同时只在一个桥上注册，动作总是从添加它的那个桥上移除，即使录制期间注册发生变化。MajdataPlay 的 MRP 不执行 Core RP 捕获动作，由游戏注册的桥（见下文「宿主服务」）转发到 MRP，取得已 Resolve 的相机颜色。显式 RenderTexture 输出在整个 SRP rendering context 结束后复制，Built-in Render Pipeline 使用 Camera 的 post-render 回调；这些路径不改变 Camera 的 `targetTexture` 或 `rect`。切换管线或相机目标时重新选择捕获路径，暂停、停止或销毁相机时解除注册。
 
-在 MajdataPlay 中，MRP 仅在存在录制回调时，将符合条件的独立主屏 Game 相机改为中间颜色 RT 输出，按「场景绘制 → Resolve → 录制回调 → FinalCopy」执行；未录制时保留原有直接输出与省带宽路径。共享颜色、Depth / Nothing 清除、非主屏或立体相机不强行重定向，跳过捕获并告警。除 iOS Metal 直连外，录制还会使用一张缩放用 RGBA8 RT 和固定数量的回读 RT（默认 R8 NV12，回退时 RGBA8），并进行编码所需的 CPU 像素回读。其他 SRP 的显示输出需要执行 Core RP 捕获动作或注册自己的捕获桥；显式 RenderTexture 输出需要触发 SRP end-camera 和 end-context 回调。URP Camera Stack 捕获 Base Camera 对应的最终合成画面。Screen Space Overlay Canvas 不属于 Camera 输出；需要录入 UI 时使用 Screen Space Camera 或 World Space Canvas。MRP 不因此新增 Camera Stack 支持，且游戏设置中的录制模式仍只控制 OBS，尚未接入自动 FFmpeg 录制。
+在 MajdataPlay 中，MRP 仅在存在录制回调时，将符合条件的独立主屏 Game 相机改为中间颜色 RT 输出，按「场景绘制 → Resolve → 录制回调 → FinalCopy」执行；未录制时保留原有直接输出与省带宽路径。共享颜色、Depth / Nothing 清除、非主屏或立体相机不强行重定向，跳过捕获并告警。除 iOS Metal 路径外，录制还会使用一张缩放用 RGBA8 RT 和固定数量的回读 RT（默认 R8 NV12，回退时 RGBA8），并进行编码所需的 CPU 像素回读。其他 SRP 的显示输出需要执行 Core RP 捕获动作或注册自己的捕获桥；显式 RenderTexture 输出需要触发 SRP end-camera 和 end-context 回调。URP Camera Stack 捕获 Base Camera 对应的最终合成画面。Screen Space Overlay Canvas 不属于 Camera 输出；需要录入 UI 时使用 Screen Space Camera 或 World Space Canvas。MRP 不因此新增 Camera Stack 支持，且游戏设置中的录制模式仍只控制 OBS，尚未接入自动 FFmpeg 录制。
 
 ```csharp
 using MajdataPlay.FFmpeg;
@@ -295,11 +295,13 @@ Android API 29+ 的 MediaCodec 硬件录制会通过宿主安装的 `FFmpegMedia
 
 iOS Player 的 H.264 和 HEVC 硬编由 `Recording/Runtime/iOS/MajVideoToolbox.mm` 直接创建 `VTCompressionSession`，与 FFmpeg 头文件或私有结构无关。iOS 17.4 起要求硬件编码并检查 `UsingHardwareAcceleratedVideoEncoder`。较早的系统只尝试系统明确列为硬件的编码器 ID，并回读会话实际 ID。VBR 设置平均码率及一秒峰值上限，CBR 使用系统的恒定码率属性（需要 iOS 16 或更高）。硬件或请求的设置不可用时沿用同格式软件回退及 `RequireHardwareEncoding` 策略。macOS 后端不变。
 
-使用默认的 `PreferGpuColorConversion` 时，单采样 2D RenderTexture 或实现 `IFFmpegTextureCaptureBridge` 的管线（包括 MajdataPlay 的 MRP）可提供解析后的相机颜色。原生渲染回调在 Unity 的 Metal 命令缓冲中缩放并转换为 BT.709 limited-range NV12，直接写入同一个 IOSurface 的 R8 和 RG8 平面。GPU 完成后由工作线程提交该 CVPixelBuffer，原始画面不经过 CPU。渲染源的原生分配改变时，桥必须提供新 RenderTexture 实例。只提供 RenderTargetIdentifier 的管线、禁用 GPU 转换或无法建立 Metal 映射时仍可用回读输入进行硬编。独立的 `FFmpegVideoEncoder.Encode` 接受 CPU RGBA。
+使用默认的 `PreferGpuColorConversion` 时，单采样 2D RenderTexture 或实现 `IFFmpegTextureCaptureBridge` 的管线（包括 MajdataPlay 的 MRP）可提供解析后的相机颜色。原生渲染回调在 Unity 的 Metal 命令缓冲中缩放并转换为 BT.709 limited-range NV12，直接写入同一个 IOSurface 的 R8 和 RG8 平面。GPU 完成后由工作线程提交该 CVPixelBuffer，原始画面不经过 CPU。渲染源的原生分配改变时，桥必须提供新 RenderTexture 实例。只提供 RenderTargetIdentifier 的管线、禁用 GPU 转换或无法建立 Metal 映射时仍可用回读输入进行硬编。
+
+软件编码（包括硬编不可用时的回退）使用同一条 Metal 转换路径，支持全部软件格式。编码工作线程等待 GPU 完成后只读映射 IOSurface，把 Y 和 CbCr 平面复制到编码器输入帧，因此不发起 Unity 异步回读，也不在主线程复制像素。软件编码本身仍占用大量 CPU，对帧率稳定要求高时应优先使用硬编。独立的 `FFmpegVideoEncoder.Encode` 接受 CPU RGBA。
 
 渲染事件只携带唯一的预约编号，取消后迟到的事件会被忽略，已提交的 GPU 工作独立保留资源至完成。VideoToolbox 回调只暂存有限数量的压缩样本，工作线程取得首个关键帧的 avcC/hvcC 后写入容器头，再按原时间戳写入 FFmpeg 的自定义输出流。未产生关键帧的录制会在结束时明确报错。零拷贝只指相机颜色转为编码器输入的过程，压缩包仍需要封装和写盘。
 
-取消 token 作用于整个录制会话；取消或 I/O 错误可能留下未完成文件。正常停止、禁用和销毁会停止新捕获，并保留已提交 GPU 请求所需纹理直到回读结束，再释放后台资源。旧 GPU 请求尚未释放时会拒绝重启，以免连续取消累积多份缓冲池；先等待 `StopRecordingAsync()`，取消时也需等待该 Task 结束并处理取消异常。需要确保文件可播放时显式等待正常的 `StopRecordingAsync()`，不要在主线程同步等待 Task。需要确认 Metal 直连时检查 `UsesMetalInput`。其他硬编路径也可能使用 CPU 传输。
+取消 token 作用于整个录制会话；取消或 I/O 错误可能留下未完成文件。正常停止、禁用和销毁会停止新捕获，并保留已提交 GPU 请求所需纹理直到回读结束，再释放后台资源。旧 GPU 请求尚未释放时会拒绝重启，以免连续取消累积多份缓冲池；先等待 `StopRecordingAsync()`，取消时也需等待该 Task 结束并处理取消异常。需要确保文件可播放时显式等待正常的 `StopRecordingAsync()`，不要在主线程同步等待 Task。需要确认相机画面经 Metal 转换、没有使用 Unity 回读时检查 `UsesMetalInput`，再用 `EncoderType` 区分 VideoToolbox 与软件编码。其他硬编路径也可能使用 CPU 传输。
 
 可独立使用 `FFmpegVideoEncoder` 编码 sRGB RGBA8 缓冲，但其 `Open` / `Encode` / `Complete` / `Dispose` 必须在同一个 owner 线程运行，调用 `Complete()` 后才有完整的输出文件。`Open(path, token)` 经 `FFmpegOutputFiles.Opener` 创建文件，`Open(path, opener, token)` 使用指定的 opener；两者都在选定编码器之后、写文件头之前于 owner 线程调用 opener，返回的流必须可写且可 seek，由编码器持有并在 `Dispose` 时释放（打开失败时也释放）。Mono/IL2CPP 均通过静态 AOT 回调写入该流，原生库不按路径打开文件，避免 Unicode 路径和覆盖已有文件的问题。
 

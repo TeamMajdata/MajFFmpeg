@@ -64,27 +64,13 @@ namespace MajdataPlay.FFmpeg.Internal
         /// <exception cref="OperationCanceledException">The recording was cancelled.</exception>
         internal bool SendMetal(IntPtr ticket, long index, CancellationToken token)
         {
-            const int surfaceBusy = 1;
-            const int gpuPending = 2;
-            var start = Environment.TickCount;
-            while (true)
+            if (!MetalCapture.WaitForGpu(ticket, token))
             {
-                token.ThrowIfCancellationRequested();
-                var status = SendSurface(_handle, ticket, index);
-                if (status == surfaceBusy)
-                {
-                    return false;
-                }
-                if (status != gpuPending)
-                {
-                    Check(status, "submit Metal surface");
-                    return true;
-                }
-                if (unchecked(Environment.TickCount - start) >= 5000)
-                {
-                    throw new InvalidOperationException("Timed out waiting for the Metal camera conversion.");
-                }
+                return false;
             }
+
+            Check(SendSurface(_handle, ticket, index), "submit Metal surface");
+            return true;
         }
 
         /// <summary>Waits for all accepted frames and verifies the output count.</summary>

@@ -649,7 +649,7 @@ xcrun devicectl device copy from -d "$device" --domain-type appDataContainer \
 python3 Tools~/Tests/FFmpegValidation/iOS/verify.py "$work/movies/"*.mp4
 ```
 
-- `suite` 用红色上半、蓝色下半和移动绿色条纹验证 H.264 VBR、HEVC VBR、H.264 CBR、无相机输入时的错误识别和资源释放、暂停与恢复、取消后的重启、视频 MKV 加 48 kHz 立体声静音的 MP4 封装。还以 322×192 的 RGBA 输入检查独立编码器、非对齐行跨度、60 帧排空和三帧 PTS 缺口。需要设备支持这些组合；硬编不能回退通过。
+- `suite` 用红色上半、蓝色下半和移动绿色条纹验证 H.264 VBR、HEVC VBR、H.264 CBR、同样经 Metal 转换的 H.264 软件编码、无相机输入时的错误识别和资源释放、暂停与恢复、取消后的重启、视频 MKV 加 48 kHz 立体声静音的 MP4 封装。还以 322×192 的 RGBA 输入检查独立编码器、非对齐行跨度、60 帧排空和三帧 PTS 缺口。需要设备支持这些组合；硬编不能回退通过。
 - 将 `FFU_SMOKE_MODE` 设为 `hardware`、`software` 分别录制同一段 35 秒的 H.264 VBR 视频（1170×2532@120、4/32 Mbps、8 槽、软件参考 8 线程）。这两种模式以及 `cbr`（H.264 CBR）、`hevc`（HEVC VBR）、`long`（155 秒 H.264 VBR）还要求同时硬解循环的 1280×720@30 H.264 背景。使用 devicectl 启动时按上面的写法给变量名加 `DEVICECTL_CHILD_` 前缀。
 - `verify.py` 用 ffprobe 检查视频包、关键帧、严格递增时间戳、分辨率、色彩范围、AAC 参数和音视频时长，再通过 ffmpeg 解码并定期检查颜色与方向。取消产生的部分 MKV 不进入成片检查。
 - 在录制期间使用 Instruments Time Profiler、Display 和 Thermal State 对比同长度窗口。显示帧间隔来自内置屏幕换帧时间，录制帧数来自成片包数和采集日志。两个指标分别统计。测试使用合成画面和静音，不覆盖实际谱面逻辑、BASS 或触摸输入。

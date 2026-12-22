@@ -58,8 +58,6 @@ namespace MajdataPlay.FFmpeg.Internal
         /// <summary>Stores the pixel layout of every capture buffer.</summary>
         private readonly CapturePixelLayout _layout;
 #if UNITY_IOS && !UNITY_EDITOR
-        /// <summary>Whether the camera can supply a resolved Metal texture.</summary>
-        private readonly bool _requestMetalInput;
         /// <summary>Counts captures rejected by the native pixel buffer pool before conversion.</summary>
         private long _surfaceOverflows;
         /// <summary>Gets the number of IOSurface reservations the bounded pool could not satisfy.</summary>
@@ -68,8 +66,8 @@ namespace MajdataPlay.FFmpeg.Internal
         /// <summary>Gets zero for encoders that do not reserve native surfaces.</summary>
         public long SurfaceOverflows => 0;
 #endif
-        /// <summary>Gets whether the opened session consumes Metal reservations instead of packed CPU pixels.</summary>
-        internal bool UsesMetalInput { get; private set; }
+        /// <summary>Gets whether the session consumes Metal reservations instead of packed CPU pixels.</summary>
+        internal bool UsesMetalInput { get; }
         /// <summary>Stores the local output path.</summary>
         private readonly string _path;
         /// <summary>Stores the opener that creates the output file on the worker.</summary>
@@ -140,11 +138,11 @@ namespace MajdataPlay.FFmpeg.Internal
         /// <param name="capacity">The maximum simultaneous GPU, queued, and encoder reservations.</param>
         /// <param name="layout">The layout that every readback writes into the capture buffers.</param>
         /// <param name="cancellationToken">Cancellation for the entire recording lifetime.</param>
-        /// <param name="requestMetalInput">Whether a native Metal pool is ready for a successful iOS hardware open.</param>
+        /// <param name="usesMetalInput">Whether the camera supplies NV12 surfaces from a native iOS Metal pool.</param>
         /// <exception cref="ArgumentNullException">The opener is null.</exception>
         /// <exception cref="ArgumentOutOfRangeException">The options, capacity, or layout are invalid.</exception>
         public VideoEncodeSession(string path, IFFmpegOutputFileOpener outputOpener, EncoderOptions options, int capacity,
-            CapturePixelLayout layout, CancellationToken cancellationToken, bool requestMetalInput = false)
+            CapturePixelLayout layout, CancellationToken cancellationToken, bool usesMetalInput = false)
         {
             _path = path;
             _outputOpener = outputOpener ?? throw new ArgumentNullException(nameof(outputOpener));
@@ -160,9 +158,10 @@ namespace MajdataPlay.FFmpeg.Internal
             _layout = layout;
             var frameSize = layout.GetFrameByteCount(_options.Width, _options.Height);
 #if UNITY_IOS && !UNITY_EDITOR
-            _requestMetalInput = requestMetalInput;
-            if (requestMetalInput)
+            UsesMetalInput = usesMetalInput;
+            if (usesMetalInput)
             {
+                // The native surfaces hold the pixels until the worker reads them.
                 frameSize = 0;
             }
 #endif
@@ -421,7 +420,7 @@ namespace MajdataPlay.FFmpeg.Internal
         }
 
         /// <summary>Releases a submitted or abandoned render ticket exactly once.</summary>
-        /// <param name="frame">The slot being recycled under the session lock.</param>
+        /// <param name="frame">A slot owned by the worker, or any slot under the session lock while finishing.</param>
         private static void ReleaseMetal(CaptureFrame frame)
         {
             if (frame.MetalTicket != IntPtr.Zero)
@@ -464,21 +463,9 @@ namespace MajdataPlay.FFmpeg.Internal
                 using (var encoder = new FFmpegVideoEncoder(_options, _layout))
                 {
 #if UNITY_IOS && !UNITY_EDITOR
-                    encoder.RequestMetalInput = _requestMetalInput;
+                    encoder.UsesMetalInput = UsesMetalInput;
 #endif
                     encoder.Open(_path, _outputOpener, _cancel.Token);
-#if UNITY_IOS && !UNITY_EDITOR
-                    UsesMetalInput = encoder.UsesMetalInput;
-                    if (_requestMetalInput && !UsesMetalInput)
-                    {
-                        // The software fallback needs CPU storage before the first reservation.
-                        var size = _layout.GetFrameByteCount(_options.Width, _options.Height);
-                        for (var i = 0; i < _frames.Length; i++)
-                        {
-                            _frames[i] = new CaptureFrame(i, size);
-                        }
-                    }
-#endif
                     Publish(encoder);
                     _ready.TrySetResult(true);
                     while (true)
@@ -514,11 +501,13 @@ namespace MajdataPlay.FFmpeg.Internal
                         }
                         finally
                         {
+#if UNITY_IOS && !UNITY_EDITOR
+                            // The worker owns the slot here. Retiring its surface outside the lock keeps the Unity thread's
+                            // next reservation from waiting for CoreVideo.
+                            ReleaseMetal(frame);
+#endif
                             lock (_gate)
                             {
-#if UNITY_IOS && !UNITY_EDITOR
-                                ReleaseMetal(frame);
-#endif
                                 frame._state = BufferState.Free;
                             }
                         }
