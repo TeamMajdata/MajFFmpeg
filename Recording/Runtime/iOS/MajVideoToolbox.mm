@@ -326,7 +326,8 @@ FFU_VT_API void ffu_vt_close(Encoder* encoder) {
 }
 
 // The renderer hands us a resolved Metal texture. One GPU pass scales, flips
-// and converts it directly into the IOSurface planes read by VideoToolbox.
+// and converts it directly into the IOSurface planes read by VideoToolbox, or
+// by a software codec on the FFmpeg worker.
 #include "Unity/IUnityGraphics.h"
 #include "Unity/IUnityGraphicsMetal.h"
 
@@ -445,6 +446,14 @@ struct MetalFrame {
         finished = true;
         status = result;
         ready.notify_one();
+    }
+
+    // Zero once the planes hold the converted image. The short timeout lets
+    // the caller observe cancellation while a command is still pending.
+    int Wait() {
+        std::unique_lock<std::mutex> lock(gate);
+        if (!ready.wait_for(lock, std::chrono::milliseconds(20), [&]{ return finished; })) return GpuPending;
+        return status == kCVReturnWouldExceedAllocationThreshold ? SurfaceBusy : status;
     }
 };
 
@@ -568,15 +577,46 @@ FFU_VT_API void ffu_vt_metal_close(PoolHandle* pool) {
 }
 
 // Only the FFmpeg worker waits. A delayed or discarded command cannot hang stop.
+FFU_VT_API int ffu_vt_metal_wait(uintptr_t id) {
+    @autoreleasepool {
+        auto frame = Find(id, false);
+        return frame ? frame->Wait() : InvalidInput;
+    }
+}
+
 FFU_VT_API int ffu_vt_send_metal(Encoder* encoder, uintptr_t id, int64_t index) {
     @autoreleasepool {
         auto frame = Find(id, false);
         if (!frame) return InvalidInput;
-        std::unique_lock<std::mutex> lock(frame->gate);
-        if (!frame->ready.wait_for(lock, std::chrono::milliseconds(20), [&]{ return frame->finished; })) return GpuPending;
-        if (frame->status == kCVReturnWouldExceedAllocationThreshold) return SurfaceBusy;
-        if (frame->status) return frame->status;
-        lock.unlock();
-        return encoder->Send(frame->pixel, index);
+        auto status = frame->Wait();
+        return status ? status : encoder->Send(frame->pixel, index);
+    }
+}
+
+// Software codecs read the converted planes in place on the FFmpeg worker. The
+// ticket keeps the surface alive, so unmap before releasing the ticket.
+FFU_VT_API int ffu_vt_metal_map(uintptr_t id, const uint8_t** y, int* yStride, const uint8_t** uv, int* uvStride) {
+    @autoreleasepool {
+        auto frame = Find(id, false);
+        if (!frame) return InvalidInput;
+        auto status = frame->Wait();
+        if (status) return status;
+        auto pixel = frame->pixel;
+        status = CVPixelBufferLockBaseAddress(pixel, kCVPixelBufferLock_ReadOnly);
+        if (status) return status;
+        *y = static_cast<const uint8_t*>(CVPixelBufferGetBaseAddressOfPlane(pixel, 0));
+        *uv = static_cast<const uint8_t*>(CVPixelBufferGetBaseAddressOfPlane(pixel, 1));
+        *yStride = static_cast<int>(CVPixelBufferGetBytesPerRowOfPlane(pixel, 0));
+        *uvStride = static_cast<int>(CVPixelBufferGetBytesPerRowOfPlane(pixel, 1));
+        if (*y && *uv) return 0;
+        CVPixelBufferUnlockBaseAddress(pixel, kCVPixelBufferLock_ReadOnly);
+        return InvalidInput;
+    }
+}
+
+FFU_VT_API int ffu_vt_metal_unmap(uintptr_t id) {
+    @autoreleasepool {
+        auto frame = Find(id, false);
+        return frame ? CVPixelBufferUnlockBaseAddress(frame->pixel, kCVPixelBufferLock_ReadOnly) : InvalidInput;
     }
 }

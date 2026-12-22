@@ -75,10 +75,8 @@ namespace MajdataPlay.FFmpeg.Internal
         /// <param name="height">The even frame height in pixels.</param>
         /// <param name="flipVertically">Whether the scaled capture rows are bottom-first and must be reversed.</param>
         /// <param name="unavailableReason">Receives why GPU conversion is unavailable, or null when a converter is returned.</param>
-        /// <param name="deferAllocation">Defers the scaled texture allocation while Metal input is being negotiated.</param>
         /// <returns>The converter, or null when the CPU conversion must be used.</returns>
-        internal static CaptureGpuConverter? TryCreate(int width, int height, bool flipVertically, out string? unavailableReason,
-            bool deferAllocation = false)
+        internal static CaptureGpuConverter? TryCreate(int width, int height, bool flipVertically, out string? unavailableReason)
         {
             if (width < 2 || (width & 1) != 0 || height < 2 || (height & 1) != 0)
             {
@@ -105,7 +103,7 @@ namespace MajdataPlay.FFmpeg.Internal
                 return null;
             }
 
-            var scaled = CreateRgbaTarget(width, height, deferAllocation);
+            var scaled = CreateRgbaTarget(width, height);
             if (scaled == null)
             {
                 unavailableReason = "the scaled RGBA target cannot be created";
@@ -119,9 +117,8 @@ namespace MajdataPlay.FFmpeg.Internal
         /// <summary>Creates an RGBA8 capture target matching the camera output's sRGB encoding.</summary>
         /// <param name="width">The target width in pixels.</param>
         /// <param name="height">The target height in pixels.</param>
-        /// <param name="deferAllocation">Leaves GPU storage unallocated until the first readback target is created.</param>
         /// <returns>The created target, or null when the device cannot create it.</returns>
-        internal static RenderTexture? CreateRgbaTarget(int width, int height, bool deferAllocation = false)
+        internal static RenderTexture? CreateRgbaTarget(int width, int height)
         {
             var texture = new RenderTexture(width, height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
             {
@@ -131,7 +128,7 @@ namespace MajdataPlay.FFmpeg.Internal
                 autoGenerateMips = false
             };
 
-            if (!deferAllocation && !texture.Create())
+            if (!texture.Create())
             {
                 Object.Destroy(texture);
                 return null;
@@ -145,11 +142,6 @@ namespace MajdataPlay.FFmpeg.Internal
         /// <exception cref="NotSupportedException">The device cannot create the target.</exception>
         internal RenderTexture CreateTarget()
         {
-            if (!_scaled.IsCreated() && !_scaled.Create())
-            {
-                throw new NotSupportedException("Cannot allocate the scaled camera color for readback.");
-            }
-
             var texture = new RenderTexture(_width, _height + (_height / 2), 0, GraphicsFormat.R8_UNorm)
             {
                 name = "FFmpeg camera NV12 readback",

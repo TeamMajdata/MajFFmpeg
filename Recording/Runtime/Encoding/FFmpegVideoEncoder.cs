@@ -53,10 +53,9 @@ namespace MajdataPlay.FFmpeg
 #if UNITY_IOS && !UNITY_EDITOR
         /// <summary>Owns the iOS hardware codec. FFmpeg still owns the output stream, timestamps and muxer.</summary>
         private VideoToolboxEncoder? _videoToolbox;
-        /// <summary>Gets or sets whether the camera has a Metal input pool ready before opening the encoder.</summary>
-        internal bool RequestMetalInput { get; set; }
-        /// <summary>Gets whether this worker accepts native Metal reservations instead of CPU pixels.</summary>
-        internal bool UsesMetalInput => RequestMetalInput && _videoToolbox != null;
+        /// <summary>Gets or sets whether this worker accepts native Metal reservations instead of CPU pixels. Set it before opening the encoder.</summary>
+        /// <remarks>VideoToolbox reads the converted surfaces directly. Software codecs copy their planes on this worker.</remarks>
+        internal bool UsesMetalInput { get; set; }
 #endif
         /// <summary>Reuses the existing bounded one-second compressed bitrate estimator.</summary>
         private readonly VideoBitRateTracker _bitRateTracker = new VideoBitRateTracker();
@@ -426,7 +425,7 @@ namespace MajdataPlay.FFmpeg
         }
 
 #if UNITY_IOS && !UNITY_EDITOR
-        /// <summary>Hands a completed Metal conversion to VideoToolbox without mapping raw pixels.</summary>
+        /// <summary>Encodes a completed Metal conversion, mapping its pixels only for a software codec.</summary>
         /// <param name="ticket">The camera reservation, owned by the caller until submission returns.</param>
         /// <param name="frameIndex">Timestamp in units of one recording frame.</param>
         /// <exception cref="InvalidOperationException">The session, timestamp, GPU or encoder is invalid.</exception>
@@ -444,7 +443,21 @@ namespace MajdataPlay.FFmpeg
             }
 
             using var profile = FFmpegProfilerScope.Create("FFmpeg.Encoder.Metal.Submit");
-            if (!_videoToolbox!.SendMetal(ticket, frameIndex, _cancellation))
+            if (_videoToolbox == null)
+            {
+                if (!MetalCapture.WaitForGpu(ticket, _cancellation))
+                {
+                    return false;
+                }
+                Check(ffmpeg.av_frame_make_writable(_frame), "Make encoder frame writable");
+                using (FFmpegProfilerScope.Create("FFmpeg.Encoder.CopyNV12"))
+                {
+                    MetalCapture.CopyTo(ticket, Width, Height, _frame);
+                }
+                SubmitFrame(frameIndex);
+                return true;
+            }
+            if (!_videoToolbox.SendMetal(ticket, frameIndex, _cancellation))
             {
                 return false;
             }
@@ -1169,7 +1182,7 @@ namespace MajdataPlay.FFmpeg
         private void AllocateFrames()
         {
 #if UNITY_IOS && !UNITY_EDITOR
-            if (UsesMetalInput)
+            if (UsesMetalInput && _videoToolbox != null)
             {
                 _packet = ffmpeg.av_packet_alloc();
                 if (_packet == null)

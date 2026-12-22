@@ -137,14 +137,12 @@ namespace MajdataPlay.Tests.Plugins.FFmpeg
         }
 
         /// <summary>Checks argument validation and the NV12 target shape.</summary>
-        /// <param name="deferAllocation">Whether this simulates a Metal candidate falling back to readback.</param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void TryCreate_ValidatesSizeAndCreatesNv12Targets(bool deferAllocation)
+        [Test]
+        public void TryCreate_ValidatesSizeAndCreatesNv12Targets()
         {
             Assert.Throws<ArgumentOutOfRangeException>(() => CaptureGpuConverter.TryCreate(3, 2, false, out _));
             Assert.Throws<ArgumentOutOfRangeException>(() => CaptureGpuConverter.TryCreate(2, 5, false, out _));
-            var converter = CaptureGpuConverter.TryCreate(64, 48, false, out var reason, deferAllocation);
+            var converter = CaptureGpuConverter.TryCreate(64, 48, false, out var reason);
             if (converter == null)
             {
                 Assert.That(reason, Is.Not.Null.And.Not.Empty);

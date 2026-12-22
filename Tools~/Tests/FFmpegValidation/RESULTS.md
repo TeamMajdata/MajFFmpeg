@@ -4,6 +4,26 @@
 
 此前验证日期：2026-10-26；此前 Android SAF 验证执行于 2026-10-12，渲染验证执行于 2026-10-07，跨平台矩阵执行于 2026-10-03。Windows / Unity 6000.3.17f1 / AMD Radeon RX 580 2048SP；Linux 使用本机 WSL Ubuntu 24.04；Android 真机为 Mi MIX 2S / Android 15 API 35 / Adreno 630 / Vulkan 1.1.128；Apple 构建测试使用用户提供的 Mac mini M4。当前 Windows/Linux/Android 图形桥接 ABI 为 **4**，Apple 保持 **2**；下方 ABI2/3 的记录为此前版本实测。
 
+## 2026-12-22 · iOS 软件编码改用 Metal 转换路径
+
+在 Mac（Apple M5，10 核）上用生产 `MajVideoToolbox.mm` 测量，画面为 1170×2532。**没有在 iPhone 或 iPad 上运行**，本机也没有安装 iOS Build Support，因此未构建 iOS Player。下列绝对耗时不代表 A 系列芯片。
+
+| 每帧耗时 | p50 | p95 |
+| --- | ---: | ---: |
+| 旧路径：主线程复制一次回读得到的 NV12（不含 Unity 自身的回读开销） | 0.46 ms | 0.70 ms |
+| 新路径：Unity 侧预约并记录转换命令，120 FPS | 0.03 ms | 0.04 ms |
+| 新路径：编码工作线程映射、复制为 I420 并解除映射，120 FPS | 0.14 ms | 0.18 ms |
+
+- 新路径转换后送入 libx264（veryfast、8 线程），60 与 120 FPS 各 5 秒分别编码 300/300 和 600/600 帧，解码帧数一致，颜色和上下方向正确。
+- 原生 ASan/UBSan 检查新增平面映射：未提交时返回等待状态、BT.709 limited-range 取值、行跨度，以及释放预约后拒绝访问。
+- **帧率稳定性的改善尚未证实。** 在 Mac 上占满 6–7 个核心模拟游戏负载时，运行 x264 本身就会增加错过的帧（7 核、120 FPS：无编码 1.1%，编码时 11%–20%）；有无主线程复制的差异小于各次运行之间的波动。新路径确定减少的是主线程每帧耗时，x264 与游戏争用 CPU 的问题仍然存在。
+- 以下调整经测量没有可分辨的收益，未采用：预分配 IOSurface（首次分配 0.39–0.48 ms）、半精度转换着色器（0.13 ms，原 0.12 ms）、减少 x264 线程数、降低 x264 线程优先级（120 FPS 下反而增加丢帧）。
+- H.264 硬编的最大吞吐约为 191 FPS，与 VBR/CBR、实时模式和帧延迟属性无关，HEVC 约为 325 FPS。120 FPS 录制时 HEVC 余量更大。
+- Unity 6000.3.17f1 macOS Editor（Apple M5，仓库内的 arm64 FFmpeg）：PlayMode 46 个全部通过，包括 `FFmpegCameraCapturer` 的 12 个录制用例和 MRP 捕获桥；EditMode 400 个通过、6 个因没有 D3D11VA 而跳过、3 个失败。失败的都是 `HardwareInteropTests` 中按 Windows 编写的断言（`SupportsMetal` 必须为 false、D3D12 等待可调用），改用本次改动前的源码运行结果相同。
+- 编辑器走 Unity 回读路径，因此上述用例不覆盖 iOS 专用的 Metal 输入分支。
+- macOS 会拒绝加载带 `com.apple.quarantine` 标记的 ad-hoc 签名 dylib（例如由 Sourcetree 检出时），此时 EditMode 用例显示为跳过、录制用例在 SetUp 失败。
+- 以 `UNITY_IOS` 定义编译托管代码、以 iOS arm64 SDK 对原生源码做语法检查均无错误，但不能代替 IL2CPP 构建和实机运行。
+
 ## 2026-12-21 · iOS VideoToolbox 和 Metal 相机录制
 
 在 iPhone 13 Pro（A15，iOS 18.7.8）上运行 [iOS 录制验收](README.md#ios-videotoolbox-与-metal-相机录制)。使用 Unity 6000.3.17f1、iOS ARM64、IL2CPP、Xcode 27.3 Release 独立测试包。主项目基线为 MajdataPlay `96c0bb4c5`，包含本次更新的 MRP 纹理捕获桥。每组均使用 1170×2532、120 FPS、8 个采集槽位，循环硬解 1280×720@30 测试视频，叠加移动色条。目标码率 4 Mbps，VBR 上限 32 Mbps。软件参考使用 libx264 的 8 个工作线程。

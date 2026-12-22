@@ -136,11 +136,36 @@ namespace MajdataPlay.FFmpeg.Internal
                 throw new ArgumentException("The input must contain exactly one tightly packed NV12 frame.", nameof(nv12));
             }
 
-            var planes = GetPlanes(destination, width, height);
             fixed (byte* input = nv12)
             {
-                VideoPixelKernels.CopyNv12ToYuv420(input, width, height, in planes);
+                CopyNv12(input, width, input + ((long)width * height), width, width, height, destination);
             }
+        }
+
+        /// <summary>Copies the mapped planes of one GPU-converted NV12 frame into a writable encoder input frame.</summary>
+        /// <param name="luma">The first of <paramref name="height"/> luma rows, top row first.</param>
+        /// <param name="lumaStride">The byte distance between luma rows, at least <paramref name="width"/>.</param>
+        /// <param name="chroma">The first of <paramref name="height"/> / 2 interleaved Cb, Cr rows.</param>
+        /// <param name="chromaStride">The byte distance between chroma rows, at least <paramref name="width"/>.</param>
+        /// <param name="width">The even frame width in pixels.</param>
+        /// <param name="height">The even frame height in pixels.</param>
+        /// <param name="destination">The writable YUV420P or NV12 frame with these dimensions.</param>
+        /// <exception cref="ArgumentException">A row is shorter than the frame.</exception>
+        /// <exception cref="ArgumentNullException">A source plane or <paramref name="destination"/> is null.</exception>
+        /// <exception cref="NotSupportedException">The destination format is not YUV420P or NV12, or its dimensions differ.</exception>
+        internal static void CopyNv12(byte* luma, int lumaStride, byte* chroma, int chromaStride, int width, int height, AVFrame* destination)
+        {
+            if (luma == null || chroma == null)
+            {
+                throw new ArgumentNullException(luma == null ? nameof(luma) : nameof(chroma));
+            }
+            if (lumaStride < width || chromaStride < width)
+            {
+                throw new ArgumentException("The NV12 rows are shorter than the frame.", lumaStride < width ? nameof(lumaStride) : nameof(chromaStride));
+            }
+
+            var planes = GetPlanes(destination, width, height);
+            VideoPixelKernels.CopyNv12ToYuv420(luma, lumaStride, chroma, chromaStride, width, height, in planes);
         }
 
         /// <summary>Signals idle conversion threads to exit.</summary>

@@ -189,6 +189,72 @@ namespace MajdataPlay.Tests.Plugins.FFmpeg
             }
         }
 
+        /// <summary>Checks that padded source planes, such as mapped native surfaces, produce the samples of a packed copy.</summary>
+        /// <param name="format">The destination format.</param>
+        [TestCase(AVPixelFormat.AV_PIX_FMT_YUV420P)]
+        [TestCase(AVPixelFormat.AV_PIX_FMT_NV12)]
+        public void CopyNv12_ReadsPaddedPlanes(AVPixelFormat format)
+        {
+            const int width = 322;
+            const int height = 200;
+            const int lumaStride = 384;
+            const int chromaStride = 448;
+            var packed = new byte[width * height * 3 / 2];
+            new Random(17).NextBytes(packed);
+            var luma = new byte[lumaStride * height];
+            var chroma = new byte[chromaStride * height / 2];
+            for (var row = 0; row < height; row++)
+            {
+                Array.Copy(packed, row * width, luma, row * lumaStride, width);
+            }
+            for (var row = 0; row < height / 2; row++)
+            {
+                Array.Copy(packed, (height + row) * width, chroma, row * chromaStride, width);
+            }
+
+            var expected = NativeFrames.Allocate(width, height, format);
+            var copied = NativeFrames.Allocate(width, height, format);
+            try
+            {
+                CaptureFrameConverter.CopyNv12(packed, width, height, expected);
+                fixed (byte* lumaPointer = luma, chromaPointer = chroma)
+                {
+                    CaptureFrameConverter.CopyNv12(lumaPointer, lumaStride, chromaPointer, chromaStride, width, height, copied);
+                }
+
+                AssertSameSamples(expected, copied, "format " + format);
+            }
+            finally
+            {
+                NativeFrames.Free(expected);
+                NativeFrames.Free(copied);
+            }
+        }
+
+        /// <summary>Checks that missing planes and rows shorter than the frame are rejected before copying.</summary>
+        [Test]
+        public void CopyNv12_RejectsInvalidPlanes()
+        {
+            var pixels = new byte[64];
+            var frame = NativeFrames.Allocate(8, 4, AVPixelFormat.AV_PIX_FMT_NV12);
+            try
+            {
+                fixed (byte* pointer = pixels)
+                {
+                    // Lambdas cannot capture a fixed local.
+                    var source = (IntPtr)pointer;
+                    Assert.Throws<ArgumentNullException>(() => CaptureFrameConverter.CopyNv12(null, 8, (byte*)source, 8, 8, 4, frame));
+                    Assert.Throws<ArgumentNullException>(() => CaptureFrameConverter.CopyNv12((byte*)source, 8, null, 8, 8, 4, frame));
+                    Assert.Throws<ArgumentException>(() => CaptureFrameConverter.CopyNv12((byte*)source, 7, (byte*)source, 8, 8, 4, frame));
+                    Assert.Throws<ArgumentException>(() => CaptureFrameConverter.CopyNv12((byte*)source, 8, (byte*)source, 7, 8, 4, frame));
+                }
+            }
+            finally
+            {
+                NativeFrames.Free(frame);
+            }
+        }
+
         /// <summary>Checks constructor validation.</summary>
         [Test]
         public void Constructor_RejectsInvalidArguments()

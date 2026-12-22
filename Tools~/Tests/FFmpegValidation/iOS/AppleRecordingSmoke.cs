@@ -71,6 +71,10 @@ namespace MajdataPlay.FFmpeg.Validation
                 {
                     await RecordAsync(false, VideoEncodingFormat.HEVC, false, 3, token);
                     await RecordAsync(false, VideoEncodingFormat.H264, true, 3, token);
+                    if (!software)
+                    {
+                        await RecordAsync(true, VideoEncodingFormat.H264, false, 3, token);
+                    }
                     await ExerciseEmptyCaptureAsync(token);
                     await ExerciseShutdownAsync(token);
                     await Task.Run(() => TestCpuInput(token), token);
@@ -173,7 +177,7 @@ namespace MajdataPlay.FFmpeg.Validation
             var name = _prefix + format + "-" + options.RateControlMode + "-" + options.PreferredEncoderType;
             _capture.Options = options;
             await _capture.StartRecordingAsync(name + ".mkv", token);
-            if (!_capture.IsRecording || _capture.UsesMetalInput == software || _capture.EncoderType != options.PreferredEncoderType)
+            if (!_capture.IsRecording || !_capture.UsesMetalInput || _capture.EncoderType != options.PreferredEncoderType)
             {
                 throw new Exception("Unexpected camera transport or encoder.");
             }

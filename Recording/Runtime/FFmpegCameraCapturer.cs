@@ -49,7 +49,8 @@ namespace MajdataPlay.FFmpeg
     /// pipeline, otherwise Core RP's CameraCaptureBridge. Explicit targets are copied after end-context rendering.
     /// Built-in uses the camera's post-render callback. Custom pipelines must execute bridge actions or
     /// raise end-camera and end-context callbacks for explicit targets. Recording includes camera output,
-    /// excluding audio and Screen Space Overlay canvases. Compatible iOS Metal cameras can submit NV12 surfaces directly to VideoToolbox.
+    /// excluding audio and Screen Space Overlay canvases. Compatible iOS Metal cameras convert to NV12
+    /// surfaces that VideoToolbox reads directly and software codecs copy on the encoder worker.
     /// </remarks>
     [DisallowMultipleComponent]
     [AddComponentMenu("Video/FFmpeg Camera Capturer")]
@@ -150,7 +151,8 @@ namespace MajdataPlay.FFmpeg
         public bool PreferGpuColorConversion { get => _preferGpuColorConversion; set => _preferGpuColorConversion = value; }
         /// <summary>Gets whether the active or last recording converts RGBA to NV12 on the GPU, or false before recording starts.</summary>
         public bool UsesGpuColorConversion => UsesMetalInput || _session?.PixelLayout == CapturePixelLayout.Nv12;
-        /// <summary>Gets whether the current or last recording uses direct Metal to VideoToolbox input without pixel readback.</summary>
+        /// <summary>Gets whether the current or last recording converts the camera color on Metal without a Unity pixel readback.</summary>
+        /// <remarks>VideoToolbox reads the converted surfaces directly. Software codecs copy them on the encoder worker.</remarks>
         public bool UsesMetalInput => _session?.UsesMetalInput == true;
         /// <summary>Gets the current recording state.</summary>
         public CameraCaptureState State { get; private set; }
@@ -329,7 +331,6 @@ namespace MajdataPlay.FFmpeg
                     return;
                 }
 
-                resources.Activate(options, session.UsesMetalInput);
                 if (_captureAction == null)
                 {
                     var reference = new WeakReference<FFmpegCameraCapturer>(this);
@@ -702,7 +703,7 @@ namespace MajdataPlay.FFmpeg
             /// <summary>Owns the Metal pool until the camera detaches. Render events independently retain their inputs.</summary>
             private MetalCapture? _metal;
 #endif
-            /// <summary>Gets whether the encoder should request direct Metal input on startup.</summary>
+            /// <summary>Gets whether captures stay in native Metal surfaces instead of using readbacks.</summary>
             public bool HasMetalPool { get; }
             /// <summary>Converts captures to NV12 before readback, or null when slots read back RGBA for CPU conversion.</summary>
             private readonly CaptureGpuConverter? _gpuConverter;
@@ -723,7 +724,7 @@ namespace MajdataPlay.FFmpeg
             /// <summary>Gets the fixed row conversion for this recording.</summary>
             public bool FlipVertically { get; }
             /// <summary>Gets the layout that the readbacks deliver to the encoding session.</summary>
-            public CapturePixelLayout PixelLayout => _gpuConverter != null ? CapturePixelLayout.Nv12 : CapturePixelLayout.Rgba32;
+            public CapturePixelLayout PixelLayout => HasMetalPool || _gpuConverter != null ? CapturePixelLayout.Nv12 : CapturePixelLayout.Rgba32;
             /// <summary>Gets the task reporting that all owned GPU resources have been released.</summary>
             public Task Released => _releasedCompletion.Task;
 
@@ -749,71 +750,39 @@ namespace MajdataPlay.FFmpeg
                         _metal = MetalCapture.TryCreate(options, flipVertically);
                         HasMetalPool = _metal != null;
                     }
+
+                    if (HasMetalPool)
+                    {
+                        return;
+                    }
 #endif
-                    if (!HasMetalPool && !SystemInfo.supportsAsyncGPUReadback)
+                    if (!SystemInfo.supportsAsyncGPUReadback)
                     {
                         throw new NotSupportedException("This graphics device has no usable camera capture transport.");
                     }
 
-                    if (preferGpuConversion && SystemInfo.supportsAsyncGPUReadback)
+                    if (preferGpuConversion)
                     {
-                        _gpuConverter = CaptureGpuConverter.TryCreate(options.Width, options.Height, flipVertically, out var reason,
-                            deferAllocation: HasMetalPool);
-                        if (_gpuConverter == null && !HasMetalPool)
+                        _gpuConverter = CaptureGpuConverter.TryCreate(options.Width, options.Height, flipVertically, out var reason);
+                        if (_gpuConverter == null)
                         {
                             FFmpegLog.LogInfo("[Capturer] Converting captures on the CPU because " + reason + ".");
                         }
                     }
 
                     _readbackFormat = _gpuConverter != null ? CaptureGpuConverter.ReadbackFormat : TextureFormat.RGBA32;
-                    if (!HasMetalPool)
+                    for (var i = 0; i < _slots.Length; i++)
                     {
-                        AllocateReadbacks(options);
+                        var texture = _gpuConverter != null ? _gpuConverter.CreateTarget()
+                            : CaptureGpuConverter.CreateRgbaTarget(options.Width, options.Height)
+                                ?? throw new NotSupportedException("Cannot create the camera's RGBA8 capture target.");
+                        _slots[i] = new ReadbackSlot(this, texture);
                     }
                 }
                 catch
                 {
                     Close();
                     throw;
-                }
-            }
-
-            /// <summary>Finalizes transport selection after hardware negotiation but before hooking the camera.</summary>
-            /// <param name="options">The validated recording dimensions.</param>
-            /// <param name="usesMetal">Whether the encoder accepts native Metal tickets.</param>
-            /// <exception cref="NotSupportedException">A software fallback cannot allocate readback targets.</exception>
-            public void Activate(EncoderOptions options, bool usesMetal)
-            {
-#if UNITY_IOS && !UNITY_EDITOR
-                if (usesMetal)
-                {
-                    _gpuConverter?.Dispose();
-                }
-                else if (_metal != null)
-                {
-                    _metal.Dispose();
-                    _metal = null;
-                    AllocateReadbacks(options);
-                }
-#endif
-            }
-
-            /// <summary>Allocates the readback targets only when a CPU transfer is necessary.</summary>
-            /// <param name="options">Output dimensions for the fixed slot pool.</param>
-            /// <exception cref="NotSupportedException">The graphics device cannot read camera pixels.</exception>
-            private void AllocateReadbacks(EncoderOptions options)
-            {
-                if (!SystemInfo.supportsAsyncGPUReadback)
-                {
-                    throw new NotSupportedException("The fallback encoder requires asynchronous GPU readback.");
-                }
-
-                for (var i = 0; i < _slots.Length; i++)
-                {
-                    var texture = _gpuConverter != null ? _gpuConverter.CreateTarget()
-                        : CaptureGpuConverter.CreateRgbaTarget(options.Width, options.Height)
-                            ?? throw new NotSupportedException("Cannot create the camera's RGBA8 capture target.");
-                    _slots[i] = new ReadbackSlot(this, texture);
                 }
             }
 

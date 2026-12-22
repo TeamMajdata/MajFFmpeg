@@ -164,24 +164,27 @@ namespace MajdataPlay.FFmpeg.Internal
             }
         }
 
-        /// <summary>Copies a tightly packed NV12 image into 4:2:0 planes, splitting the interleaved chroma for planar destinations.</summary>
-        /// <param name="source">The Y plane of <paramref name="width"/> by <paramref name="height"/> bytes, followed by <paramref name="height"/> / 2 rows of interleaved Cb, Cr pairs.</param>
+        /// <summary>Copies an NV12 image into 4:2:0 planes, splitting the interleaved chroma for planar destinations.</summary>
+        /// <param name="luma">The first of <paramref name="height"/> luma rows.</param>
+        /// <param name="lumaStride">The byte distance between luma rows, at least <paramref name="width"/>.</param>
+        /// <param name="chroma">The first of <paramref name="height"/> / 2 rows of interleaved Cb, Cr pairs.</param>
+        /// <param name="chromaStride">The byte distance between chroma rows, at least <paramref name="width"/>.</param>
         /// <param name="width">The even image width in pixels.</param>
         /// <param name="height">The even image height in pixels.</param>
         /// <param name="planes">The writable destination planes, which do not overlap the source.</param>
         [BurstCompile]
-        public static void CopyNv12ToYuv420([NoAlias] byte* source, int width, int height, in Yuv420Planes planes)
+        public static void CopyNv12ToYuv420([NoAlias] byte* luma, int lumaStride, [NoAlias] byte* chroma, int chromaStride,
+            int width, int height, in Yuv420Planes planes)
         {
             for (var y = 0; y < height; y++)
             {
-                Buffer.MemoryCopy(source + ((long)y * width), planes.Luma + ((long)y * planes.LumaStride), width, width);
+                Buffer.MemoryCopy(luma + ((long)y * lumaStride), planes.Luma + ((long)y * planes.LumaStride), width, width);
             }
 
-            var chroma = source + ((long)width * height);
             var pairs = width / 2;
             for (var row = 0; row < height / 2; row++)
             {
-                var input = chroma + ((long)row * width);
+                var input = chroma + ((long)row * chromaStride);
                 var blueRow = planes.BlueDifference + ((long)row * planes.BlueDifferenceStride);
                 if (planes.ChromaStep == 2)
                 {
