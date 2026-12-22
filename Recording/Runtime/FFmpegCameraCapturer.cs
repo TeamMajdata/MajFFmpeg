@@ -788,7 +788,6 @@ namespace MajdataPlay.FFmpeg
                 if (usesMetal)
                 {
                     _gpuConverter?.Dispose();
-                    FFmpegLog.LogInfo("[Capturer] Metal zero-copy: resolved color to IOSurface NV12, no CPU readback.");
                 }
                 else if (_metal != null)
                 {

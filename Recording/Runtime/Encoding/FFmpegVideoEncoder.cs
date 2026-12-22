@@ -477,6 +477,10 @@ namespace MajdataPlay.FFmpeg
 #if UNITY_IOS && !UNITY_EDITOR
             if (_videoToolbox != null && _stream->codecpar->extradata_size == 0)
             {
+                if (UsesMetalInput && EncodedFrames == 0)
+                {
+                    throw new InvalidOperationException("No Metal camera frames reached VideoToolbox. Check the render pipeline's resolved color target.");
+                }
                 throw new InvalidOperationException("VideoToolbox did not produce a video keyframe.");
             }
 #endif
@@ -1332,6 +1336,11 @@ namespace MajdataPlay.FFmpeg
                         if (_videoToolbox.Receive(_stream->codecpar, _packet))
                         {
                             CheckOutput(ffmpeg.avformat_write_header(_format, null), "Write VideoToolbox header");
+                            if (UsesMetalInput)
+                            {
+                                // Opening the encoder alone does not guarantee that the camera supplied a texture.
+                                FFmpegLog.LogInfo("[Capturer] Metal zero-copy: received the first VideoToolbox keyframe from an NV12 IOSurface, no CPU readback.");
+                            }
                         }
 
                         if (_packet->size == 0)

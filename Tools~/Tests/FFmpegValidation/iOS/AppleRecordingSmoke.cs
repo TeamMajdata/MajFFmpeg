@@ -71,6 +71,7 @@ namespace MajdataPlay.FFmpeg.Validation
                 {
                     await RecordAsync(false, VideoEncodingFormat.HEVC, false, 3, token);
                     await RecordAsync(false, VideoEncodingFormat.H264, true, 3, token);
+                    await ExerciseEmptyCaptureAsync(token);
                     await ExerciseShutdownAsync(token);
                     await Task.Run(() => TestCpuInput(token), token);
                 }
@@ -241,6 +242,37 @@ namespace MajdataPlay.FFmpeg.Validation
                 {
                     throw new InvalidOperationException("Standalone hardware input failed.");
                 }
+            }
+        }
+
+        /// <summary>Rejects an opened Metal session whose camera never provides a resolved texture.</summary>
+        /// <param name="token">Lifetime of the camera.</param>
+        /// <returns>Completion after releasing the empty session and restoring the camera.</returns>
+        /// <exception cref="InvalidOperationException">No-input detection or resource release failed.</exception>
+        private async Task ExerciseEmptyCaptureAsync(CancellationToken token)
+        {
+            var camera = _capture.TargetCamera ?? throw new InvalidOperationException("Missing smoke camera.");
+            var enabled = camera.enabled;
+            camera.enabled = false;
+            try
+            {
+                await _capture.StartRecordingAsync(_prefix + "empty.mkv", token);
+                try
+                {
+                    await _capture.StopRecordingAsync();
+                    throw new InvalidOperationException("A Metal recording with no input was accepted.");
+                }
+                catch (InvalidOperationException error) when (error.Message.StartsWith("No Metal camera frames", StringComparison.Ordinal))
+                {
+                    if (!_capture.CanStartRecording || _capture.EncodedFrames != 0 || _capture.BytesWritten != 0)
+                    {
+                        throw new InvalidOperationException("An empty recording retained resources or produced output.");
+                    }
+                }
+            }
+            finally
+            {
+                camera.enabled = enabled;
             }
         }
 
