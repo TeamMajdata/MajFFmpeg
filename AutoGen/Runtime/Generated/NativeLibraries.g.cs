@@ -27,7 +27,7 @@ internal static class NativeLibraries
     internal const string avutil = "libavutil.so.61";
     internal const string swresample = "libswresample.so.7";
     internal const string swscale = "libswscale.so.10";
-#elif UNITY_ANDROID && !UNITY_EDITOR
+#elif (UNITY_ANDROID || UNITY_OPENHARMONY) && !UNITY_EDITOR
     internal const string avcodec = "avcodec";
     internal const string avdevice = "avdevice";
     internal const string avfilter = "avfilter";
@@ -44,7 +44,7 @@ internal static class NativeLibraries
     internal const string swresample = "__Internal";
     internal const string swscale = "__Internal";
 #else
-#error FFmpeg.AutoGen supports Windows, Linux, macOS, Android and iOS.
+#error FFmpeg.AutoGen supports Windows, Linux, macOS, Android, iOS and OpenHarmony.
 #endif
 }
 }
