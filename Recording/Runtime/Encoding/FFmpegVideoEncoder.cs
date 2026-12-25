@@ -77,6 +77,8 @@ namespace MajdataPlay.FFmpeg
         private AVBufferRef* _hardwareFrames;
         /// <summary>Stores the Android hardware component and input format chosen for the MediaCodec candidate, if any.</summary>
         private MediaCodecEncoderSelection? _mediaCodecSelection;
+        /// <summary>Indicates that the container header waits for the codec configuration, which OHCodec supplies with its first packet.</summary>
+        private bool _headerPending;
         /// <summary>Owns the multi-threaded RGBA to encoder-pixel-format converter.</summary>
         private CaptureFrameConverter? _converter;
         /// <summary>Owns the custom seekable local-file AVIO context.</summary>
@@ -121,12 +123,19 @@ namespace MajdataPlay.FFmpeg
         /// <summary>Gets the effective encoder maximum bitrate in bits per second; CBR uses its constant target.</summary>
         /// <remarks>
         /// VBV encoders use a buffered limit; libvpx/libaom use rate-control budgets that can overshoot in either mode. Neither limits individual packet sizes.
-        /// Android MediaCodec receives only the target bitrate, so this value is not enforced; see <see cref="IsMaximumBitRateEnforced"/>.
+        /// Android MediaCodec and OpenHarmony OHCodec receive only the target bitrate, so this value is not enforced; see <see cref="IsMaximumBitRateEnforced"/>.
         /// </remarks>
         public long MaximumBitRate => RateControlMode == VideoRateControlMode.CBR ? _options.BitRate : _options.MaximumBitRate;
         /// <summary>Gets whether the opened encoder receives <see cref="MaximumBitRate"/> as a rate limit or budget.</summary>
-        /// <remarks>False for Android MediaCodec, which accepts a target bitrate and mode but no peak rate. True before opening.</remarks>
-        public bool IsMaximumBitRateEnforced => !(_mediaCodecSelection.HasValue && EncoderType == VideoEncoderType.Hardware);
+        /// <remarks>False for Android MediaCodec and OpenHarmony OHCodec, which accept a target bitrate and mode but no peak rate. True before opening.</remarks>
+        public bool IsMaximumBitRateEnforced
+        {
+            get
+            {
+                bool usesMediaCodec = _mediaCodecSelection.HasValue && EncoderType == VideoEncoderType.Hardware;
+                return !usesMediaCodec && !OHCodecEncoderSelector.IsWrapper(EncoderName);
+            }
+        }
         /// <summary>Gets the reason hardware preference fell back to another GPU or to software, or null when no fallback occurred.</summary>
         public string? HardwareFallbackReason { get; private set; }
         /// <summary>Gets how hardware preference continues when Unity's renderer GPU cannot encode the requested format.</summary>
@@ -228,7 +237,7 @@ namespace MajdataPlay.FFmpeg
             OpenCore(localOutputPath, outputOpener, cancellationToken);
         }
 
-        /// <summary>Opens the encoder and output. VideoToolbox supplies header data with its first keyframe.</summary>
+        /// <summary>Opens the encoder and output. VideoToolbox and OHCodec supply header data with their first keyframe.</summary>
         /// <param name="localOutputPath">The local output filename.</param>
         /// <param name="outputOpener">The opener that creates the file, or null to use <see cref="FFmpegOutputFiles.Opener"/>.</param>
         /// <param name="cancellationToken">Cancellation for opening, subsequent encoding, and finalization.</param>
@@ -294,17 +303,21 @@ namespace MajdataPlay.FFmpeg
                 Check(ffmpeg.avcodec_parameters_from_context(_stream->codecpar, _codec), "Copy encoder stream parameters");
                 AllocateFrames();
                 OpenLocalFile(path, opener);
+                _headerPending = OHCodecEncoderSelector.IsWrapper(EncoderName) && (_codec->flags & ffmpeg.AV_CODEC_FLAG_GLOBAL_HEADER) != 0;
 #if UNITY_IOS && !UNITY_EDITOR
                 // VideoToolbox publishes avcC/hvcC with the first compressed keyframe.
                 if (_videoToolbox == null)
 #endif
                 {
-                    CheckOutput(ffmpeg.avformat_write_header(_format, null), "Write video header");
+                    if (!_headerPending)
+                    {
+                        CheckOutput(ffmpeg.avformat_write_header(_format, null), "Write video header");
+                    }
                 }
                 _opened = true;
                 FFmpegLog.LogInfo("[Encoder] Opened encoder=" + EncoderName + ", backend=" + EncoderType
                     + ", device=" + EncoderDevice + ", mode=" + RateControlMode + ", target=" + _options.BitRate + ", maximum=" + _codec->rc_max_rate
-                    + (IsMaximumBitRateEnforced ? string.Empty : " (not enforced by MediaCodec)")
+                    + (IsMaximumBitRateEnforced ? string.Empty : " (not enforced by " + (_mediaCodecSelection.HasValue ? "MediaCodec" : "OHCodec") + ")")
                     + (_mediaCodecSelection.HasValue ? ", component=" + _mediaCodecSelection.Value.ComponentName
                         + ", input=" + _mediaCodecSelection.Value.PixelFormat : string.Empty)
                     + ", software workers=" + SoftwareThreadCount + " (" + SoftwareThreadingMode + "), converter threads="
@@ -497,6 +510,11 @@ namespace MajdataPlay.FFmpeg
                 throw new InvalidOperationException("VideoToolbox did not produce a video keyframe.");
             }
 #endif
+            if (_headerPending)
+            {
+                throw new InvalidOperationException("OHCodec did not produce a video keyframe.");
+            }
+
             CheckOutput(ffmpeg.av_write_trailer(_format), "Write video trailer");
             ffmpeg.avio_flush(_io);
             CheckOutput(_io->error, "Flush video output");
@@ -564,6 +582,11 @@ namespace MajdataPlay.FFmpeg
                     }
 #elif UNITY_ANDROID
                     if (TryMediaCodec(failures))
+                    {
+                        return;
+                    }
+#elif UNITY_OPENHARMONY && !UNITY_EDITOR
+                    if (TryOHCodec(failures))
                     {
                         return;
                     }
@@ -751,6 +774,27 @@ namespace MajdataPlay.FFmpeg
             return false;
         }
 
+        /// <summary>Opens OpenHarmony's hardware encoder for the requested recording format.</summary>
+        /// <param name="failures">The startup diagnostics receiving rejected candidate reasons.</param>
+        /// <returns>True when a hardware component opened and became the selected encoder.</returns>
+        /// <remarks>
+        /// FFmpeg asks the system for a hardware component and fails instead of accepting a software one.
+        /// CBR/VBR select the driver rate-control algorithm; neither mode guarantees filler or a hard bitrate cap.
+        /// </remarks>
+        /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
+        /// <exception cref="OutOfMemoryException">The codec context cannot be allocated.</exception>
+        private bool TryOHCodec(StringBuilder failures)
+        {
+            var name = OHCodecEncoderSelector.GetEncoderName(_options.Format);
+            if (name == null)
+            {
+                failures.Append("OHCodec has no encoder for ").Append(_options.Format).Append("; ");
+                return false;
+            }
+
+            return TryEncoder(name, true, failures);
+        }
+
         /// <summary>Opens one known encoder and frees all candidate resources if it cannot satisfy the requested configuration.</summary>
         /// <param name="name">The exact FFmpeg encoder name.</param>
         /// <param name="hardware">Whether this candidate requires hardware compression.</param>
@@ -815,10 +859,7 @@ namespace MajdataPlay.FFmpeg
 
                 EncoderName = name;
                 EncoderType = hardware ? VideoEncoderType.Hardware : VideoEncoderType.Software;
-                EncoderDevice = !hardware ? "Software"
-                    : gpu != null ? gpu.ToString()
-                    : _mediaCodecSelection.HasValue ? "MediaCodec component " + _mediaCodecSelection.Value.ComponentName
-                    : "FFmpeg default hardware device";
+                EncoderDevice = DescribeEncoderDevice(name, hardware, gpu);
                 UpdateThreadDiagnostics(hardware);
                 return true;
             }
@@ -828,6 +869,31 @@ namespace MajdataPlay.FFmpeg
                 ReleaseCodec();
                 return false;
             }
+        }
+
+        /// <summary>Describes the device that runs an opened encoder for diagnostics.</summary>
+        /// <param name="name">The exact FFmpeg encoder name.</param>
+        /// <param name="hardware">Whether the encoder compresses on hardware.</param>
+        /// <param name="gpu">The GPU that was selected explicitly, or null when the backend selected the device.</param>
+        /// <returns>The device description reported by <see cref="EncoderDevice"/>.</returns>
+        private string DescribeEncoderDevice(string name, bool hardware, HardwareGpu? gpu)
+        {
+            if (!hardware)
+            {
+                return "Software";
+            }
+
+            if (gpu != null)
+            {
+                return gpu.ToString();
+            }
+
+            if (_mediaCodecSelection.HasValue)
+            {
+                return "MediaCodec component " + _mediaCodecSelection.Value.ComponentName;
+            }
+
+            return OHCodecEncoderSelector.IsWrapper(name) ? "OHCodec system hardware encoder" : "FFmpeg default hardware device";
         }
 
         /// <summary>Configures the recording clock, SDR metadata and bitrate fields shared by all encoders.</summary>
@@ -1044,6 +1110,14 @@ namespace MajdataPlay.FFmpeg
                 SetOption("ndk_codec", "1");
                 // MediaCodec receives only the target and mode; it has no peak-rate or VBV key.
                 SetOption("bitrate_mode", cbr ? "cbr" : "vbr");
+            }
+            else if (OHCodecEncoderSelector.IsWrapper(name))
+            {
+                SetOption("allow_sw", "0");
+                // OHCodec receives only the target and mode; it has no peak-rate or VBV key.
+                SetOption("bitrate_mode", cbr ? "cbr" : "vbr");
+                // The wrapper reads input timestamps in this time base, which libavcodec leaves unset for encoders.
+                _codec->pkt_timebase = _codec->time_base;
             }
             else if (name == "h264_videotoolbox")
             {
@@ -1386,6 +1460,12 @@ namespace MajdataPlay.FFmpeg
                 }
 
                 Check(result, "Receive encoded video packet");
+                if (OHCodecEncoderSelector.IsWrapper(EncoderName) && !PrepareOHCodecPacket())
+                {
+                    count++;
+                    continue;
+                }
+
                 try
                 {
                     var bytes = _packet->size;
@@ -1415,6 +1495,51 @@ namespace MajdataPlay.FFmpeg
                     ffmpeg.av_packet_unref(_packet);
                 }
             }
+        }
+
+        /// <summary>Completes a packet that OHCodec returned and writes the pending container header before the first one.</summary>
+        /// <returns>True when the packet holds a compressed picture to mux; false for the empty packet that announces a codec configuration.</returns>
+        /// <exception cref="InvalidOperationException">The first picture arrived without a codec configuration, or the header cannot be written.</exception>
+        /// <exception cref="IOException">Writing the header to the local output fails.</exception>
+        /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
+        /// <exception cref="OutOfMemoryException">The codec configuration cannot be copied.</exception>
+        private bool PrepareOHCodecPacket()
+        {
+            if (_packet->size == 0)
+            {
+                return false;
+            }
+
+            if (_packet->dts == ffmpeg.AV_NOPTS_VALUE)
+            {
+                // Pictures are never reordered without B-frames.
+                _packet->dts = _packet->pts;
+            }
+
+            if (!_headerPending)
+            {
+                return true;
+            }
+
+            nuint length = 0;
+            var configuration = ffmpeg.av_packet_get_side_data(_packet, AVPacketSideDataType.AV_PKT_DATA_NEW_EXTRADATA, &length);
+            if (configuration == null || length == 0)
+            {
+                throw new InvalidOperationException("OHCodec returned a video packet without a codec configuration.");
+            }
+
+            var extradata = (byte*)ffmpeg.av_mallocz(length + ffmpeg.AV_INPUT_BUFFER_PADDING_SIZE);
+            if (extradata == null)
+            {
+                throw new OutOfMemoryException("Cannot allocate OHCodec codec configuration.");
+            }
+
+            Buffer.MemoryCopy(configuration, extradata, length, length);
+            _stream->codecpar->extradata = extradata;
+            _stream->codecpar->extradata_size = checked((int)length);
+            CheckOutput(ffmpeg.avformat_write_header(_format, null), "Write OHCodec header");
+            _headerPending = false;
+            return true;
         }
 
         /// <summary>Writes borrowed FFmpeg bytes to the local file without throwing across the native callback boundary.</summary>
