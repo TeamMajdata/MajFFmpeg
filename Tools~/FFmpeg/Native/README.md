@@ -90,7 +90,7 @@ A captured image keeps its window buffer, its native buffer and its surface aliv
 
 NDK headers describe two handle types for the import, 0x2000 and 0x8000. The bridge asks the driver for both, starts with the one it accepts, and tries the other one once an import fails.
 
-Messages go to the system log with the tag `FFmpegBridge`. They name the load state, the state of each extension, the reason of a rejection and the first image. Nothing is logged per frame. **No device has run this route yet.** Whether the engine loads the bridge before it creates the Vulkan device, and whether the driver accepts the decoder's buffers, can only be seen there.
+Messages go to the system log with the tag `FFmpegBridge`. They name the load state, the state of each extension, the reason of a rejection and the first image. Nothing is logged per frame. On 2026-12-25 a Mate 60 Pro+ (HarmonyOS API 26, Maleoon 910, Tuanjie 1.11.4) ran this route with H.264: the engine loaded the bridge before it created the Vulkan device, enabled every required extension itself, and the driver imported the decoder's buffers with handle type 0x2000. HEVC, seeking and other devices have not been tested.
 
 ## C ABI
 
