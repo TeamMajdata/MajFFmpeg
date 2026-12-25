@@ -24,6 +24,8 @@ namespace MajdataPlay.FFmpeg.Interop
         private const int LinuxVulkanCapability = 32, AndroidVulkanCapability = 64;
         /// <summary>Define capability bits for native D3D12VA and Vulkan Video decoding.</summary>
         private const int D3D12VideoCapability = 128, VulkanVideoDecodeCapability = 256;
+        /// <summary>Defines the capability bit for OpenHarmony native buffer Vulkan transport.</summary>
+        private const int OpenHarmonyVulkanCapability = 512;
         /// <summary>Combines presentation backends capable of consuming D3D11 decoded frames.</summary>
         private const int D3DDecodeCapabilities = D3D11Capability | D3D12Capability | WglCapability | WindowsVulkanCapability;
         /// <summary>Define bridge event offsets for frame submission, preparation, completion, and resource retirement on the render thread.</summary>
@@ -80,6 +82,20 @@ namespace MajdataPlay.FFmpeg.Interop
         public static bool SupportsLinuxVulkan => (Capabilities & LinuxVulkanCapability) != 0;
         /// <summary>Gets whether the bridge supports MediaCodec AHardwareBuffer import into Vulkan.</summary>
         public static bool SupportsAndroidVulkan => (Capabilities & AndroidVulkanCapability) != 0;
+        /// <summary>Gets whether the bridge supports OHCodec native buffer import into Vulkan.</summary>
+        public static bool SupportsOpenHarmonyVulkan => (Capabilities & OpenHarmonyVulkanCapability) != 0;
+        /// <summary>Gets whether the plug-in runs in an OpenHarmony Player, which regular Unity versions have no platform value for.</summary>
+        internal static bool IsOpenHarmonyPlayer
+        {
+            get
+            {
+#if UNITY_OPENHARMONY && !UNITY_EDITOR
+                return true;
+#else
+                return false;
+#endif
+            }
+        }
         /// <summary>Gets whether native D3D12VA decoding is available on Unity's device.</summary>
         internal static bool SupportsD3D12Video => (Capabilities & D3D12VideoCapability) != 0;
         /// <summary>Gets whether Vulkan Video decoding was negotiated on Unity's device.</summary>
@@ -95,7 +111,7 @@ namespace MajdataPlay.FFmpeg.Interop
                 var api = SystemInfo.graphicsDeviceType;
                 bool windows = Application.platform == RuntimePlatform.WindowsPlayer || Application.platform == RuntimePlatform.WindowsEditor;
                 bool vulkanHost = Application.platform == RuntimePlatform.LinuxPlayer || Application.platform == RuntimePlatform.LinuxEditor
-                    || Application.platform == RuntimePlatform.Android;
+                    || Application.platform == RuntimePlatform.Android || IsOpenHarmonyPlayer;
                 if (!(vulkanHost && api == GraphicsDeviceType.Vulkan) && api != GraphicsDeviceType.Metal
                     && !(windows && (api == GraphicsDeviceType.Direct3D11 || api == GraphicsDeviceType.Direct3D12
                     || api == GraphicsDeviceType.OpenGLCore || api == GraphicsDeviceType.Vulkan)))
@@ -179,6 +195,14 @@ namespace MajdataPlay.FFmpeg.Interop
                     return "The VAAPI driver could not open the DRM device used by Unity's Vulkan GPU.";
                 case 300:
                     return "Android's AHardwareBuffer image reader is unavailable; API 26 or newer is required.";
+                case 500:
+                    return "The Vulkan driver lacks an extension that importing OpenHarmony native buffers requires, such as VK_OHOS_external_memory.";
+                case 501:
+                    return "Vulkan sampler YCbCr conversion is unsupported by the device or switched off by the engine.";
+                case 502:
+                    return "The Vulkan device was created before the FFmpeg bridge was loaded, without OpenHarmony native buffer import. Enable Preload for the graphics bridge.";
+                case 504:
+                    return "The Vulkan driver rejected the device with OpenHarmony native buffer import; the engine kept its original device configuration.";
                 default:
                     return "The FFmpeg graphics bridge could not initialize video interoperability (status 0x" + status.ToString("X8") + ").";
             }
@@ -492,7 +516,7 @@ namespace MajdataPlay.FFmpeg.Interop
                     : _backend == WindowsVulkanCapability ? "Vulkan GPU conversion + shared-resource copy (no CPU readback)"
                     : "D3D11 GPU conversion (no CPU readback)";
             }
-            else if (frame.PixelFormat == AVPixelFormat.AV_PIX_FMT_VULKAN || (_backend & (LinuxVulkanCapability | AndroidVulkanCapability)) != 0)
+            else if (frame.PixelFormat == AVPixelFormat.AV_PIX_FMT_VULKAN || (_backend & (LinuxVulkanCapability | AndroidVulkanCapability | OpenHarmonyVulkanCapability)) != 0)
             {
                 if (_vulkan == IntPtr.Zero)
                 {
@@ -539,6 +563,7 @@ namespace MajdataPlay.FFmpeg.Interop
 
                 TransferMode = frame.PixelFormat == AVPixelFormat.AV_PIX_FMT_VULKAN ? "Vulkan Video native decode + GPU conversion (no CPU readback)"
                     : _backend == AndroidVulkanCapability ? "Android MediaCodec AHardwareBuffer + Vulkan GPU conversion (no CPU readback)"
+                    : _backend == OpenHarmonyVulkanCapability ? "OpenHarmony OHCodec native buffer + Vulkan GPU conversion (no CPU readback)"
                     : "Linux VAAPI DMA-BUF + Vulkan GPU conversion (no CPU readback)";
             }
             else

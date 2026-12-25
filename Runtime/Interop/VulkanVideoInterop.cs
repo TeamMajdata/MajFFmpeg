@@ -6,7 +6,7 @@ using MajdataPlay.FFmpeg.Internal;
 
 namespace MajdataPlay.FFmpeg.Interop
 {
-    /// <summary>Vulkan Video, Linux DMA-BUF, and Android AHardwareBuffer transport without CPU image mapping.</summary>
+    /// <summary>Vulkan Video, Linux DMA-BUF, Android AHardwareBuffer, and OpenHarmony native buffer transport without CPU image mapping.</summary>
     internal static class VulkanVideoInterop
     {
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -68,6 +68,36 @@ namespace MajdataPlay.FFmpeg.Interop
                 case 2010:
                     detail = "This hardware image uses an unsupported color space or HDR transfer function.";
                     break;
+                case 3001:
+                    detail = "OpenHarmony could not create the decoder's GPU output surface.";
+                    break;
+                case 3002:
+                    detail = "The loaded FFmpeg libraries have no OHCodec hardware device.";
+                    break;
+                case 3003:
+                    detail = "OHCodec did not provide a valid hardware output buffer.";
+                    break;
+                case 3004:
+                    detail = "OHCodec did not deliver the rendered image before the deadline.";
+                    break;
+                case 3005:
+                    detail = "The OHCodec output image has no usable native buffer.";
+                    break;
+                case 3006:
+                    detail = "The Vulkan driver cannot sample OpenHarmony native buffers, or the bridge has no Vulkan device.";
+                    break;
+                case 3007:
+                    detail = "The OHCodec output image is smaller than the video frame.";
+                    break;
+                case 3008:
+                    detail = "This OHCodec image uses an unsupported color space or HDR transfer function.";
+                    break;
+                case 3009:
+                    detail = "OHCodec did not finish writing the output image before the deadline.";
+                    break;
+                case 3010:
+                    detail = "The OHCodec output buffer is still referenced elsewhere and cannot be rendered.";
+                    break;
                 case 400:
                     detail = "Vulkan Video was not negotiated before Unity device creation; enable plugin Preload and restart Unity.";
                     break;
@@ -119,6 +149,9 @@ namespace MajdataPlay.FFmpeg.Interop
                 case 416:
                     detail = "The Vulkan decoded frame has unsupported queue ownership or synchronization state.";
                     break;
+                case 417:
+                    detail = "Vulkan Video decoding is not implemented for OpenHarmony.";
+                    break;
                 default:
                     detail = "The native hardware image operation failed.";
                     break;
@@ -133,7 +166,7 @@ namespace MajdataPlay.FFmpeg.Interop
         /// <exception cref="PlatformNotSupportedException">Vulkan Video interop is not implemented on the current platform.</exception>
         internal static IntPtr AcquireVideoDevice()
         {
-#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || (UNITY_ANDROID && !UNITY_EDITOR)
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || ((UNITY_ANDROID || UNITY_OPENHARMONY) && !UNITY_EDITOR)
             var device = Native.FfuVulkanVideoAcquireDevice();
             if (device == IntPtr.Zero)
             {
@@ -153,7 +186,7 @@ namespace MajdataPlay.FFmpeg.Interop
         /// <exception cref="PlatformNotSupportedException">Native Vulkan Video is unavailable on this platform.</exception>
         internal static int ConfigureVideoFrames(IntPtr frames)
         {
-#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || (UNITY_ANDROID && !UNITY_EDITOR)
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || ((UNITY_ANDROID || UNITY_OPENHARMONY) && !UNITY_EDITOR)
             try
             {
                 return Native.FfuVulkanVideoConfigureFrames(frames);
@@ -177,7 +210,7 @@ namespace MajdataPlay.FFmpeg.Interop
         /// <exception cref="PlatformNotSupportedException">Vulkan Video interop is unavailable on this platform.</exception>
         internal static void WaitForVideoFrame(IntPtr frame, CancellationToken cancellationToken, int timeoutMilliseconds)
         {
-#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || (UNITY_ANDROID && !UNITY_EDITOR)
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || ((UNITY_ANDROID || UNITY_OPENHARMONY) && !UNITY_EDITOR)
             using var profile = FFmpegProfilerScope.Create("FFmpeg.Decoder.WaitForVulkanFrame");
             var wait = new GpuCompletionWait(timeoutMilliseconds);
             try
@@ -429,7 +462,7 @@ namespace MajdataPlay.FFmpeg.Interop
         /// <returns>The native Vulkan Video status, or -1 on unsupported platforms.</returns>
         internal static int VideoStatus()
         {
-#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || (UNITY_ANDROID && !UNITY_EDITOR)
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || ((UNITY_ANDROID || UNITY_OPENHARMONY) && !UNITY_EDITOR)
             return Native.FfuVulkanVideoStatus();
 #else
             return -1;
@@ -524,11 +557,26 @@ namespace MajdataPlay.FFmpeg.Interop
 #endif
         }
 
+        /// <summary>Creates an owned OHCodec surface session for native image transport.</summary>
+        /// <param name="width">The video width in pixels.</param>
+        /// <param name="height">The video height in pixels.</param>
+        /// <returns>An owned hardware session that the decoder must dispose. It also implements <see cref="IHardwareFrameDiscarder"/>.</returns>
+        /// <exception cref="NotSupportedException">The bridge cannot create the decoder's output surface.</exception>
+        /// <exception cref="PlatformNotSupportedException">The caller is not running in an OpenHarmony Player.</exception>
+        internal static IHardwareDecodeSession CreateOpenHarmonySession(int width, int height)
+        {
+#if UNITY_OPENHARMONY && !UNITY_EDITOR
+            return new OpenHarmonySession(width, height);
+#else
+            throw new PlatformNotSupportedException();
+#endif
+        }
+
         /// <summary>Creates a native Vulkan presenter on supported platforms.</summary>
         /// <returns>An owned Vulkan presenter handle, or zero when unsupported or unavailable.</returns>
         internal static IntPtr Create()
         {
-#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || (UNITY_ANDROID && !UNITY_EDITOR)
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || ((UNITY_ANDROID || UNITY_OPENHARMONY) && !UNITY_EDITOR)
             return Native.FfuVulkanCreate();
 #else
             return IntPtr.Zero;
@@ -540,7 +588,7 @@ namespace MajdataPlay.FFmpeg.Interop
         /// <returns>The native presentation error, or -1 on unsupported platforms.</returns>
         internal static int Error(IntPtr presenter)
         {
-#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || (UNITY_ANDROID && !UNITY_EDITOR)
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || ((UNITY_ANDROID || UNITY_OPENHARMONY) && !UNITY_EDITOR)
             return Native.FfuVulkanError(presenter);
 #else
             return -1;
@@ -554,7 +602,7 @@ namespace MajdataPlay.FFmpeg.Interop
         /// <returns>An owned presentation packet, or zero on failure; submit it to transfer ownership or cancel it.</returns>
         internal static IntPtr Prepare(IntPtr presenter, DecodedVideoFrame frame, IntPtr target)
         {
-#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || (UNITY_ANDROID && !UNITY_EDITOR)
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || ((UNITY_ANDROID || UNITY_OPENHARMONY) && !UNITY_EDITOR)
             if (frame.PixelFormat == global::FFmpeg.AutoGen.AVPixelFormat.AV_PIX_FMT_VULKAN)
             {
                 return Native.FfuVulkanVideoPrepare(presenter, frame.NativeFrame, target);
@@ -563,6 +611,8 @@ namespace MajdataPlay.FFmpeg.Interop
 #endif
 #if UNITY_ANDROID && !UNITY_EDITOR
             return Native.FfuAndroidPrepare(presenter, frame.NativeImage, target);
+#elif UNITY_OPENHARMONY && !UNITY_EDITOR
+            return Native.FfuOhosPrepare(presenter, frame.NativeImage, target);
 #elif UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
             return Native.FfuVulkanPrepare(presenter, frame.NativeFrame, target);
 #else
@@ -574,7 +624,7 @@ namespace MajdataPlay.FFmpeg.Interop
         /// <param name="packet">The owned, unsubmitted native presentation packet to release.</param>
         internal static void Cancel(IntPtr packet)
         {
-#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || (UNITY_ANDROID && !UNITY_EDITOR)
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || ((UNITY_ANDROID || UNITY_OPENHARMONY) && !UNITY_EDITOR)
             Native.FfuVulkanCancel(packet);
 #endif
         }
@@ -583,7 +633,7 @@ namespace MajdataPlay.FFmpeg.Interop
         /// <param name="presenter">The native presentation context handle.</param>
         internal static void Release(IntPtr presenter)
         {
-#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || (UNITY_ANDROID && !UNITY_EDITOR)
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || ((UNITY_ANDROID || UNITY_OPENHARMONY) && !UNITY_EDITOR)
             Native.FfuVulkanRelease(presenter);
 #endif
         }
@@ -592,7 +642,7 @@ namespace MajdataPlay.FFmpeg.Interop
         /// <returns>Zero when retirement is complete; nonzero while frames remain pending.</returns>
         internal static int PollRetiredFrames()
         {
-#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || (UNITY_ANDROID && !UNITY_EDITOR)
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || ((UNITY_ANDROID || UNITY_OPENHARMONY) && !UNITY_EDITOR)
             return Native.FfuVulkanPoll();
 #else
             return 0;
@@ -662,7 +712,98 @@ namespace MajdataPlay.FFmpeg.Interop
         }
 
 #endif
-        /// <summary>Declares Cdecl bridge entry points for Vulkan, VAAPI, and Android native frame transport.</summary>
+#if UNITY_OPENHARMONY && !UNITY_EDITOR
+        /// <summary>Owns an OHCodec output surface and transfers captured image references to presentation frames.</summary>
+        private sealed class OpenHarmonySession : IHardwareDecodeSession, IHardwareFrameDiscarder
+        {
+            /// <summary>Limits the wait for a rendered image in milliseconds.</summary>
+            private const int CaptureTimeoutMilliseconds = 500;
+
+            /// <summary>Owns the native surface session, or zero after disposal.</summary>
+            private IntPtr _session;
+            /// <summary>Prevents repeated warnings when output buffers cannot be marked as discarded.</summary>
+            private bool _discardFailureReported;
+
+            /// <summary>Creates the consumer surface that receives OHCodec output images.</summary>
+            /// <param name="width">The video width in pixels.</param>
+            /// <param name="height">The video height in pixels.</param>
+            /// <exception cref="NotSupportedException">The native output surface cannot be created.</exception>
+            internal OpenHarmonySession(int width, int height)
+            {
+                _session = Native.FfuOhosCreate(width, height);
+                if (_session == IntPtr.Zero)
+                {
+                    throw new NotSupportedException(DescribeError(Native.FfuOhosError(IntPtr.Zero)));
+                }
+
+                FFmpegLog.LogDebug("[Interop] Created OpenHarmony GPU image session " + width + "x" + height + ".");
+            }
+
+            /// <summary>Acquires an owned FFmpeg device reference associated with this output surface.</summary>
+            /// <returns>An owned FFmpeg device reference, or zero when unavailable.</returns>
+            public IntPtr AcquireDevice()
+            {
+                return Native.FfuOhosDevice(_session);
+            }
+
+            /// <summary>Renders an OHCodec output buffer once and captures its owned native image.</summary>
+            /// <param name="frame">The borrowed AVFrame whose output buffer is consumed, also when capture fails.</param>
+            /// <returns>An owned native image to release after presentation completes.</returns>
+            /// <exception cref="NotSupportedException">The output buffer cannot produce a shareable image within 500 milliseconds.</exception>
+            public IntPtr CaptureFrame(IntPtr frame)
+            {
+                using var profile = FFmpegProfilerScope.Create("FFmpeg.Interop.CaptureOpenHarmonyImage");
+                var image = Native.FfuOhosCapture(_session, frame, CaptureTimeoutMilliseconds);
+                if (image == IntPtr.Zero)
+                {
+                    throw new NotSupportedException(DescribeError(Native.FfuOhosError(_session)));
+                }
+
+                return image;
+            }
+
+            /// <summary>Marks a frame so that its release returns the output buffer without rendering it.</summary>
+            /// <param name="frame">The borrowed AVFrame that was not captured.</param>
+            public void DiscardFrame(IntPtr frame)
+            {
+                var result = Native.FfuOhosDiscard(frame);
+                if (result != 0 && !_discardFailureReported)
+                {
+                    _discardFailureReported = true;
+                    FFmpegLog.LogWarning("[Interop] A skipped OHCodec frame could not be discarded; its image will be dropped later. "
+                        + DescribeError(result));
+                }
+            }
+
+            /// <summary>Releases an image reference that can outlive its originating session.</summary>
+            /// <param name="image">The owned native image reference to release.</param>
+            public void ReleaseImage(IntPtr image)
+            {
+                Native.FfuOhosImageRelease(image);
+            }
+
+            /// <summary>Drops queued native images after seeking or flushing the decoder.</summary>
+            public void Flush()
+            {
+                Native.FfuOhosFlush(_session);
+            }
+
+            /// <summary>Releases the surface session while outstanding images retain their own native references.</summary>
+            public void Dispose()
+            {
+                if (_session == IntPtr.Zero)
+                {
+                    return;
+                }
+
+                Native.FfuOhosRelease(_session);
+                _session = IntPtr.Zero;
+                FFmpegLog.LogDebug("[Interop] Released OpenHarmony GPU image session; pending images retain their own native references.");
+            }
+        }
+
+#endif
+        /// <summary>Declares Cdecl bridge entry points for Vulkan, VAAPI, Android, and OpenHarmony native frame transport.</summary>
         private static class Native
         {
             /// <summary>Names the shared native FFmpeg graphics bridge.</summary>
@@ -718,7 +859,7 @@ namespace MajdataPlay.FFmpeg.Interop
             [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ffu_d3d11_stage_source_frame")]
             internal static extern IntPtr FfuD3D11StageSourceFrame(IntPtr frame);
 #endif
-#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || (UNITY_ANDROID && !UNITY_EDITOR)
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN || UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX || ((UNITY_ANDROID || UNITY_OPENHARMONY) && !UNITY_EDITOR)
             /// <summary>Configures a Vulkan frame pool before FFmpeg initializes it.</summary>
             /// <param name="frames">The borrowed uninitialized AVHWFramesContext buffer reference.</param>
             /// <returns>Zero on success, or a negative native error.</returns>
@@ -836,6 +977,55 @@ namespace MajdataPlay.FFmpeg.Interop
             /// <returns>An owned presentation packet, or zero on failure; submit it to transfer ownership to the render callback, or cancel it before submission.</returns>
             [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ffu_android_prepare")]
             internal static extern IntPtr FfuAndroidPrepare(IntPtr presenter, IntPtr image, IntPtr target);
+#endif
+#if UNITY_OPENHARMONY && !UNITY_EDITOR
+            /// <summary>Creates an owned consumer surface session for OHCodec output images.</summary>
+            /// <param name="width">The video width in pixels.</param>
+            /// <param name="height">The video height in pixels.</param>
+            /// <returns>An owned session to release with FfuOhosRelease, or zero on failure.</returns>
+            [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ffu_ohos_create")]
+            internal static extern IntPtr FfuOhosCreate(int width, int height);
+            /// <summary>Acquires an owned FFmpeg hardware device reference for a surface session.</summary>
+            /// <param name="session">The native OpenHarmony surface session handle.</param>
+            /// <returns>An owned FFmpeg AVBufferRef to release with av_buffer_unref, or zero on failure.</returns>
+            [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ffu_ohos_device")]
+            internal static extern IntPtr FfuOhosDevice(IntPtr session);
+            /// <summary>Renders an OHCodec output buffer and captures the resulting native image before the timeout.</summary>
+            /// <param name="session">The native OpenHarmony surface session handle.</param>
+            /// <param name="frame">The borrowed AVFrame whose output buffer is consumed by this call, also on failure.</param>
+            /// <param name="timeoutMs">The maximum time to wait for the image, in milliseconds.</param>
+            /// <returns>An owned native image to release with FfuOhosImageRelease, or zero on failure or timeout.</returns>
+            [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ffu_ohos_capture")]
+            internal static extern IntPtr FfuOhosCapture(IntPtr session, IntPtr frame, int timeoutMs);
+            /// <summary>Marks an OHCodec output buffer so that its release does not render it.</summary>
+            /// <param name="frame">The borrowed AVFrame that was not captured.</param>
+            /// <returns>Zero on success, or a negative native error code.</returns>
+            [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ffu_ohos_discard")]
+            internal static extern int FfuOhosDiscard(IntPtr frame);
+            /// <summary>Reads the session error or the last session creation error.</summary>
+            /// <param name="session">The session handle, or zero to query the last session creation failure.</param>
+            /// <returns>Zero on success or no error; otherwise a native status or error code.</returns>
+            [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ffu_ohos_error")]
+            internal static extern int FfuOhosError(IntPtr session);
+            /// <summary>Releases an owned image and its retained surface session reference.</summary>
+            /// <param name="image">The owned native image reference to release.</param>
+            [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ffu_ohos_image_release")]
+            internal static extern void FfuOhosImageRelease(IntPtr image);
+            /// <summary>Drops images queued by a surface session.</summary>
+            /// <param name="session">The native OpenHarmony surface session handle.</param>
+            [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ffu_ohos_flush")]
+            internal static extern void FfuOhosFlush(IntPtr session);
+            /// <summary>Releases a session while captured images retain their surface references.</summary>
+            /// <param name="session">The native OpenHarmony surface session handle.</param>
+            [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ffu_ohos_release")]
+            internal static extern void FfuOhosRelease(IntPtr session);
+            /// <summary>Retains an OHCodec image for Vulkan GPU conversion.</summary>
+            /// <param name="presenter">The native presentation context handle.</param>
+            /// <param name="image">The borrowed native image to retain for GPU presentation.</param>
+            /// <param name="target">The borrowed native destination graphics resource owned by Unity.</param>
+            /// <returns>An owned presentation packet, or zero on failure; submit it to transfer ownership to the render callback, or cancel it before submission.</returns>
+            [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ffu_ohos_prepare")]
+            internal static extern IntPtr FfuOhosPrepare(IntPtr presenter, IntPtr image, IntPtr target);
 #endif
         }
     }

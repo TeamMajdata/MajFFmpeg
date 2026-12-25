@@ -115,10 +115,12 @@ namespace MajdataPlay.FFmpeg
             var platform = Application.platform;
             bool windows = platform == RuntimePlatform.WindowsPlayer || platform == RuntimePlatform.WindowsEditor;
             bool linux = platform == RuntimePlatform.LinuxPlayer || platform == RuntimePlatform.LinuxEditor;
+            bool openHarmony = HardwareVideoPresenter.IsOpenHarmonyPlayer;
             bool apple = platform == RuntimePlatform.OSXPlayer || platform == RuntimePlatform.OSXEditor || platform == RuntimePlatform.IPhonePlayer;
             options.HardwareDeviceType = windows ? AVHWDeviceType.AV_HWDEVICE_TYPE_D3D11VA
                 : linux ? AVHWDeviceType.AV_HWDEVICE_TYPE_VAAPI : apple ? AVHWDeviceType.AV_HWDEVICE_TYPE_VIDEOTOOLBOX
-                : platform == RuntimePlatform.Android ? AVHWDeviceType.AV_HWDEVICE_TYPE_MEDIACODEC : AVHWDeviceType.AV_HWDEVICE_TYPE_NONE;
+                : platform == RuntimePlatform.Android ? AVHWDeviceType.AV_HWDEVICE_TYPE_MEDIACODEC
+                : openHarmony ? AVHWDeviceType.AV_HWDEVICE_TYPE_OHCODEC : AVHWDeviceType.AV_HWDEVICE_TYPE_NONE;
             string graphics = SystemInfo.graphicsDeviceType + "; GPU=" + SystemInfo.graphicsDeviceName
                 + "; vendor=" + SystemInfo.graphicsDeviceVendor + "; device ID=0x" + SystemInfo.graphicsDeviceID.ToString("X")
                 + "; driver=" + SystemInfo.graphicsDeviceVersion;
@@ -171,6 +173,11 @@ namespace MajdataPlay.FFmpeg
                 else if (platform == RuntimePlatform.Android && HardwareVideoPresenter.SupportsAndroidVulkan)
                 {
                     options.CreateHardwareSession = VulkanVideoInterop.CreateAndroidSession;
+                    options.KeepNativeFrames = true;
+                }
+                else if (openHarmony && HardwareVideoPresenter.SupportsOpenHarmonyVulkan)
+                {
+                    options.CreateHardwareSession = VulkanVideoInterop.CreateOpenHarmonySession;
                     options.KeepNativeFrames = true;
                 }
                 else
