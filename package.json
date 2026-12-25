@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "unity": "6000.3",
   "unityRelease": "17f1",
-  "description": "FFmpeg 9.0.1 video playback (software and native GPU decoding) and optional camera recording for Unity Mono and IL2CPP, with prebuilt native libraries for Windows, Linux, macOS, Android and iOS. Extracted from MajdataPlay.",
+  "description": "FFmpeg 9.0.1 video playback (software and native GPU decoding) and optional camera recording for Unity Mono and IL2CPP, with prebuilt native libraries for Windows, Linux, macOS, Android, iOS and OpenHarmony (Tuanjie). Extracted from MajdataPlay.",
   "license": "GPL-3.0-only",
   "author": {
     "name": "TeamMajdata"

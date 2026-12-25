@@ -1,0 +1,810 @@
+{
+  "target": "ohos-arm64",
+  "source": {
+    "repository": "https://github.com/FFmpeg/FFmpeg.git",
+    "tag": "n9.0.1",
+    "commit": "bf1b838f2ab88b4f8fd83443325c782ea0e0f7fa",
+    "licenseSha256": {
+      "COPYING.GPLv2": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+      "COPYING.GPLv3": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+    },
+    "abi": {
+      "avcodec": 63,
+      "avdevice": 63,
+      "avfilter": 12,
+      "avformat": 63,
+      "avutil": 61,
+      "swresample": 7,
+      "swscale": 10
+    },
+    "bindingHeaders": "ThirdParty~/FFmpeg.AutoGen/FFmpeg/include",
+    "note": "All upstream public headers present in the binding header snapshot are compared after CRLF normalization before building. Generated avconfig.h and ffversion.h are excluded."
+  },
+  "host": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "builtUtc": "2026-12-25T14:18:49.635321+00:00",
+  "configure": [
+    "--prefix=/home/lezi/majffmpeg-ohos/build/install/ohos-arm64",
+    "--disable-doc",
+    "--disable-programs",
+    "--disable-debug",
+    "--disable-autodetect",
+    "--disable-encoders",
+    "--disable-muxers",
+    "--disable-filters",
+    "--disable-devices",
+    "--enable-pic",
+    "--enable-gpl",
+    "--enable-version3",
+    "--disable-nonfree",
+    "--extra-version=MajdataPlay-AMF-RC-v1-c0604b924b6a_MajdataPlay-X265-Params-v1-5b457330f94a_MajdataPlay-QSV-RC-v1-140460417695_MajdataPlay-OHCodec-Buffers-v1-b39fb6b94c3c",
+    "--disable-decoder=adpcm_circus,adpcm_ima_escape,adpcm_ima_hvqm2,adpcm_ima_hvqm4,adpcm_ima_magix,adpcm_ima_pda,adpcm_n64,adpcm_psxc,ahx",
+    "--disable-parser=ahx",
+    "--disable-bsf=ahx_to_mp2",
+    "--enable-encoder=mpeg4,libx264,libx265,libvpx_vp9,libaom_av1,aac,libopus,libmp3lame,pcm_alaw,pcm_bluray,pcm_dvd,pcm_f32be,pcm_f32le,pcm_f64be,pcm_f64le,pcm_mulaw,pcm_s8,pcm_s8_planar,pcm_s16be,pcm_s16be_planar,pcm_s16le,pcm_s16le_planar,pcm_s24be,pcm_s24daud,pcm_s24le,pcm_s24le_planar,pcm_s32be,pcm_s32le,pcm_s32le_planar,pcm_s64be,pcm_s64le,pcm_u8,pcm_u16be,pcm_u16le,pcm_u24be,pcm_u24le,pcm_u32be,pcm_u32le,pcm_vidc,h264_oh,hevc_oh",
+    "--enable-muxer=mov,mp4,matroska,webm,avi,adts,latm,ogg,opus,mp3,wav",
+    "--enable-shared",
+    "--disable-static",
+    "--target-os=android",
+    "--enable-cross-compile",
+    "--arch=aarch64",
+    "--cc=clang --target=aarch64-linux-ohos -D__MUSL__ -resource-dir=/home/lezi/majffmpeg-ohos/build/compiler-runtimes/ohos-arm64/1b3d96ebecf9 -Wno-availability",
+    "--cxx=clang++ --target=aarch64-linux-ohos -D__MUSL__ -resource-dir=/home/lezi/majffmpeg-ohos/build/compiler-runtimes/ohos-arm64/1b3d96ebecf9 -Wno-availability -stdlib++-isystem /home/lezi/majffmpeg-ohos/ndk/llvm/include/libcxx-ohos/include/c++/v1",
+    "--ar=llvm-ar",
+    "--ranlib=llvm-ranlib",
+    "--nm=llvm-nm",
+    "--strip=llvm-strip",
+    "--sysroot=/home/lezi/majffmpeg-ohos/ndk/sysroot",
+    "--enable-ohcodec",
+    "--extra-ldflags=-L/home/lezi/majffmpeg-ohos/ndk/llvm/lib/aarch64-linux-ohos",
+    "--enable-libdav1d",
+    "--pkg-config=sh /home/lezi/majffmpeg-ohos/build/dav1d-ohos-arm64-a96c40915495/pkg-config.sh",
+    "--enable-libx264",
+    "--enable-libx265",
+    "--enable-libvpx",
+    "--enable-libaom",
+    "--disable-decoder=libvpx_vp8,libvpx_vp9,libaom_av1",
+    "--pkg-config=sh /home/lezi/majffmpeg-ohos/build/software-ohos-arm64-0b1c31574955/pkg-config.sh",
+    "--extra-ldflags=-Wl,--exclude-libs,ALL",
+    "--enable-libopus",
+    "--enable-libmp3lame",
+    "--extra-cflags=-I/home/lezi/majffmpeg-ohos/build/audio-ohos-arm64-2201cb97d48b/lame/install/include",
+    "--extra-ldflags=-L/home/lezi/majffmpeg-ohos/build/audio-ohos-arm64-2201cb97d48b/lame/install/lib",
+    "--pkg-config=sh /home/lezi/majffmpeg-ohos/build/audio-ohos-arm64-2201cb97d48b/pkg-config.sh"
+  ],
+  "files": [
+    {
+      "file": "libavcodec.so",
+      "bytes": 20394624,
+      "sha256": "7471484650447d609353c1e3a809d7ad0622ebb1838e08388e5ddb64c77c723b"
+    },
+    {
+      "file": "libavdevice.so",
+      "bytes": 11904,
+      "sha256": "2471d350eff6a9d01b66ae82f44524070e84067e315467b582e40417c6ede57c"
+    },
+    {
+      "file": "libavfilter.so",
+      "bytes": 142208,
+      "sha256": "ee6c0027c65208789c3ad14ecf6dbed79904c27ed40818a714279c328adabbb7"
+    },
+    {
+      "file": "libavformat.so",
+      "bytes": 2215856,
+      "sha256": "c2b483fc93e3aec2f50d9c76f2d0eeb5ca026a3ab7a454e255fcd267a072196a"
+    },
+    {
+      "file": "libavutil.so",
+      "bytes": 743328,
+      "sha256": "2c9441e67e941beba28d800d009ab8811492a9236bf308ac97798b5ccb5532ec"
+    },
+    {
+      "file": "libswresample.so",
+      "bytes": 100752,
+      "sha256": "b3c288bcf886a3717e549f7fc6cebeb592777f86c72442139f67b0bd100dddc5"
+    },
+    {
+      "file": "libswscale.so",
+      "bytes": 1235144,
+      "sha256": "3dded0955d51ddced061b06b4ebeddf760d22cab4b54b4bb582f89a6793bf59e"
+    }
+  ],
+  "softwareDecoders": [
+    "libdav1d"
+  ],
+  "recordingProfile": {
+    "encoders": [
+      "mpeg4",
+      "libx264",
+      "libx265",
+      "libvpx-vp9",
+      "libaom-av1",
+      "aac",
+      "libopus",
+      "libmp3lame",
+      "pcm_alaw",
+      "pcm_bluray",
+      "pcm_dvd",
+      "pcm_f32be",
+      "pcm_f32le",
+      "pcm_f64be",
+      "pcm_f64le",
+      "pcm_mulaw",
+      "pcm_s8",
+      "pcm_s8_planar",
+      "pcm_s16be",
+      "pcm_s16be_planar",
+      "pcm_s16le",
+      "pcm_s16le_planar",
+      "pcm_s24be",
+      "pcm_s24daud",
+      "pcm_s24le",
+      "pcm_s24le_planar",
+      "pcm_s32be",
+      "pcm_s32le",
+      "pcm_s32le_planar",
+      "pcm_s64be",
+      "pcm_s64le",
+      "pcm_u8",
+      "pcm_u16be",
+      "pcm_u16le",
+      "pcm_u24be",
+      "pcm_u24le",
+      "pcm_u32be",
+      "pcm_u32le",
+      "pcm_vidc",
+      "h264_ohcodec",
+      "hevc_ohcodec"
+    ],
+    "muxers": [
+      "mov",
+      "mp4",
+      "matroska",
+      "webm",
+      "avi",
+      "adts",
+      "latm",
+      "ogg",
+      "opus",
+      "mp3",
+      "wav"
+    ],
+    "audioDecoders": [
+      "aac",
+      "aac_fixed",
+      "aac_latm",
+      "opus",
+      "libopus",
+      "mp3",
+      "mp3float",
+      "pcm_alaw",
+      "pcm_bluray",
+      "pcm_dvd",
+      "pcm_f32be",
+      "pcm_f32le",
+      "pcm_f64be",
+      "pcm_f64le",
+      "pcm_mulaw",
+      "pcm_s8",
+      "pcm_s8_planar",
+      "pcm_s16be",
+      "pcm_s16be_planar",
+      "pcm_s16le",
+      "pcm_s16le_planar",
+      "pcm_s24be",
+      "pcm_s24daud",
+      "pcm_s24le",
+      "pcm_s24le_planar",
+      "pcm_s32be",
+      "pcm_s32le",
+      "pcm_s32le_planar",
+      "pcm_s64be",
+      "pcm_s64le",
+      "pcm_u8",
+      "pcm_u16be",
+      "pcm_u16le",
+      "pcm_u24be",
+      "pcm_u24le",
+      "pcm_u32be",
+      "pcm_u32le",
+      "pcm_vidc"
+    ]
+  },
+  "buildDependencies": {
+    "dav1d": {
+      "version": "1.5.3",
+      "url": "https://downloads.videolan.org/pub/videolan/dav1d/1.5.3/dav1d-1.5.3.tar.xz",
+      "sha256": "732010aa5ef461fa93355ed2c6c5fedb48ddc4b74e697eaabe8907eaeb943011"
+    },
+    "meson": {
+      "version": "1.9.1",
+      "url": "https://files.pythonhosted.org/packages/9c/07/b48592d325cb86682829f05216e4efb2dc881762b8f1bafb48b57442307a/meson-1.9.1-py3-none-any.whl",
+      "sha256": "f824ab770c041a202f532f69e114c971918ed2daff7ea56583d80642564598d0"
+    },
+    "vulkanHeaders": {
+      "repository": "https://github.com/KhronosGroup/Vulkan-Headers.git",
+      "tag": "vulkan-sdk-1.4.328.1",
+      "commit": "19725e4d48082fe78e26622b15d3080ccd54112b",
+      "minimumHeaderVersion": 317
+    },
+    "nvCodecHeaders": {
+      "repository": "https://github.com/FFmpeg/nv-codec-headers.git",
+      "tag": "n12.1.14.1",
+      "commit": "7c8e7fc751f803c672b42c37d9199c8a4f98b327",
+      "minimumWindowsDriver": "531.61",
+      "minimumLinuxDriver": "530.41.03"
+    },
+    "amfHeaders": {
+      "repository": "https://github.com/GPUOpen-LibrariesAndSDKs/AMF.git",
+      "tag": "v1.5.2",
+      "commit": "eadd00804d5f7e5cd8c85d540073198312870776"
+    },
+    "libvpl": {
+      "version": "2.17.0",
+      "repository": "https://github.com/intel/libvpl.git",
+      "tag": "v2.17.0",
+      "commit": "d77f9195cf495b937631607333288fd917ae8939",
+      "license": "MIT",
+      "licenseFiles": [
+        "LICENSE"
+      ]
+    },
+    "d3d12HeaderOverlay": {
+      "source": "llvm-mingw-20260922-ucrt-x86_64.zip",
+      "files": {
+        "d3d12.h": "23935395fe8939ac0ca71c5b34cd7b21a689ff5e9641846563613f24bc0dd85e",
+        "d3d12video.h": "23216f1bcb62c8c0c9e09d66cf12d639eb1abcad9a1ba31e0d517a428cd56aee"
+      }
+    },
+    "llvmMingw": {
+      "version": "20260922",
+      "repository": "https://github.com/mstorsjo/llvm-mingw",
+      "archives": {
+        "Linux-x86_64": {
+          "file": "llvm-mingw-20260922-ucrt-ubuntu-22.04-x86_64.tar.xz",
+          "sha256": "bb7bb7654b33d5aa8712acb837c963b2e0c56352560c76105270a3268c665c21"
+        },
+        "Darwin-universal": {
+          "file": "llvm-mingw-20260922-ucrt-macos-universal.tar.xz",
+          "sha256": "52e5f5a7b131021d0c39a37a38fa380a1da7885cd04bd61afd0cd4ecfb8bc1f3"
+        },
+        "Windows-x86_64": {
+          "file": "llvm-mingw-20260922-ucrt-x86_64.zip",
+          "sha256": "e3ad77d117a4bea19a7a3b333341824d79a5a371004a10e25b8504e7b3047666"
+        }
+      }
+    },
+    "audioCodecs": {
+      "opus": {
+        "version": "1.6.1",
+        "url": "https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz",
+        "sha256": "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1",
+        "license": "BSD-3-Clause",
+        "licenseFiles": [
+          "COPYING"
+        ]
+      },
+      "lame": {
+        "version": "3.100",
+        "url": "https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz",
+        "sha256": "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e",
+        "license": "LGPL-2.0-or-later",
+        "licenseFiles": [
+          "COPYING"
+        ]
+      }
+    },
+    "softwareEncoders": {
+      "x264": {
+        "version": "0.165-stable",
+        "repository": "https://code.videolan.org/videolan/x264.git",
+        "commit": "b35605ace3ddf7c1a5d67a2eb553f034aef41d55",
+        "apiBuild": 165,
+        "license": "GPL-2.0-or-later",
+        "licenseFiles": [
+          "COPYING",
+          "AUTHORS"
+        ]
+      },
+      "x265": {
+        "version": "4.1",
+        "repository": "https://github.com/Multicorewareinc/x265.git",
+        "tag": "4.1",
+        "commit": "1d117bed4747758b51bd2c124d738527e30392cb",
+        "apiBuild": 215,
+        "license": "GPL-2.0-or-later",
+        "licenseFiles": [
+          "COPYING"
+        ]
+      },
+      "libvpx": {
+        "version": "1.17.0",
+        "repository": "https://chromium.googlesource.com/webm/libvpx",
+        "tag": "v1.17.0",
+        "commit": "6df3ec34557879fff673706f4a1d9fbd0f3a6f0e",
+        "license": "BSD-3-Clause",
+        "licenseFiles": [
+          "LICENSE",
+          "PATENTS",
+          "AUTHORS",
+          "third_party/x86inc/LICENSE"
+        ]
+      },
+      "libaom": {
+        "version": "3.13.3",
+        "repository": "https://aomedia.googlesource.com/aom",
+        "tag": "v3.13.3",
+        "commit": "92d4c37fbdd08944a0e721bbaeb13318f10aebb0",
+        "license": "BSD-2-Clause and AOM Patent License 1.0",
+        "licenseFiles": [
+          "LICENSE",
+          "PATENTS",
+          "AUTHORS",
+          "third_party/x86inc/LICENSE",
+          "third_party/vector/LICENSE",
+          "third_party/fastfeat/LICENSE",
+          "third_party/highway/LICENSE-BSD3"
+        ]
+      }
+    }
+  },
+  "license": "GPL-3.0-or-later",
+  "softwareEncoderBuilds": {
+    "x264": {
+      "source": {
+        "version": "0.165-stable",
+        "repository": "https://code.videolan.org/videolan/x264.git",
+        "commit": "b35605ace3ddf7c1a5d67a2eb553f034aef41d55",
+        "apiBuild": 165,
+        "license": "GPL-2.0-or-later",
+        "licenseFiles": [
+          "COPYING",
+          "AUTHORS"
+        ]
+      },
+      "configure": [
+        "--prefix=/home/lezi/majffmpeg-ohos/build/software-ohos-arm64-0b1c31574955/x264/install",
+        "--host=aarch64-linux-gnu",
+        "--enable-static",
+        "--enable-pic",
+        "--disable-cli",
+        "--disable-opencl",
+        "--disable-lavf",
+        "--disable-swscale",
+        "--disable-ffms",
+        "--disable-gpac",
+        "--disable-lsmash",
+        "--bit-depth=8",
+        "--chroma-format=420"
+      ],
+      "archive": "libx264.a",
+      "bytes": 984858,
+      "sha256": "8596376e09337ac8be4824e2221bd3ff8ade814c9cdb29d2b942916703bbd166",
+      "static": true,
+      "pic": true
+    },
+    "x265": {
+      "source": {
+        "version": "4.1",
+        "repository": "https://github.com/Multicorewareinc/x265.git",
+        "tag": "4.1",
+        "commit": "1d117bed4747758b51bd2c124d738527e30392cb",
+        "apiBuild": 215,
+        "license": "GPL-2.0-or-later",
+        "licenseFiles": [
+          "COPYING"
+        ]
+      },
+      "configure": [
+        "/usr/bin/cmake",
+        "-S",
+        "/home/lezi/majffmpeg-ohos/build/toolchains/x265-1d117bed4747/source",
+        "-B",
+        "/home/lezi/majffmpeg-ohos/build/software-ohos-arm64-0b1c31574955/x265/build",
+        "-G",
+        "Ninja",
+        "-DCMAKE_MAKE_PROGRAM=/usr/bin/ninja",
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+        "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+        "-DCMAKE_INSTALL_LIBDIR=lib",
+        "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY",
+        "-DCMAKE_SYSTEM_PROCESSOR=arm64",
+        "-DCMAKE_SYSTEM_NAME=Linux",
+        "-DCMAKE_C_COMPILER=/home/lezi/majffmpeg-ohos/llvm/bin/clang",
+        "-DCMAKE_CXX_COMPILER=/home/lezi/majffmpeg-ohos/llvm/bin/clang++",
+        "-DCMAKE_AR=/home/lezi/majffmpeg-ohos/llvm/bin/llvm-ar",
+        "-DCMAKE_RANLIB=/home/lezi/majffmpeg-ohos/llvm/bin/llvm-ranlib",
+        "-DCMAKE_SYSROOT=/home/lezi/majffmpeg-ohos/ndk/sysroot",
+        "-DCMAKE_C_FLAGS=--target=aarch64-linux-ohos -D__MUSL__ -resource-dir=/home/lezi/majffmpeg-ohos/build/compiler-runtimes/ohos-arm64/1b3d96ebecf9 -Wno-availability --sysroot=/home/lezi/majffmpeg-ohos/ndk/sysroot",
+        "-DCMAKE_CXX_FLAGS=--target=aarch64-linux-ohos -D__MUSL__ -resource-dir=/home/lezi/majffmpeg-ohos/build/compiler-runtimes/ohos-arm64/1b3d96ebecf9 -Wno-availability -stdlib++-isystem /home/lezi/majffmpeg-ohos/ndk/llvm/include/libcxx-ohos/include/c++/v1 --sysroot=/home/lezi/majffmpeg-ohos/ndk/sysroot",
+        "-DCMAKE_EXE_LINKER_FLAGS=-L/home/lezi/majffmpeg-ohos/ndk/llvm/lib/aarch64-linux-ohos --sysroot=/home/lezi/majffmpeg-ohos/ndk/sysroot",
+        "-DCMAKE_SHARED_LINKER_FLAGS=-L/home/lezi/majffmpeg-ohos/ndk/llvm/lib/aarch64-linux-ohos --sysroot=/home/lezi/majffmpeg-ohos/ndk/sysroot",
+        "-DCMAKE_INSTALL_PREFIX=/home/lezi/majffmpeg-ohos/build/software-ohos-arm64-0b1c31574955/x265/install",
+        "-DENABLE_SHARED=OFF",
+        "-DENABLE_CLI=OFF",
+        "-DENABLE_PIC=ON",
+        "-DENABLE_LIBNUMA=OFF",
+        "-DENABLE_TESTS=OFF",
+        "-DENABLE_HDR10_PLUS=OFF",
+        "-DENABLE_LIBVMAF=OFF",
+        "-DENABLE_SVT_HEVC=OFF",
+        "-DENABLE_ALPHA=OFF",
+        "-DHIGH_BIT_DEPTH=OFF",
+        "-DNATIVE_BUILD=OFF",
+        "-DENABLE_ASSEMBLY=OFF",
+        "-DENABLE_NEON=OFF",
+        "-DENABLE_NEON_DOTPROD=OFF",
+        "-DENABLE_NEON_I8MM=OFF",
+        "-DENABLE_SVE=OFF",
+        "-DENABLE_SVE2=OFF"
+      ],
+      "archive": "libx265.a",
+      "bytes": 2550744,
+      "sha256": "4ba0d0b692511cc7978193c88a1252b952f0fc2310cd7ab5092f013129378d5c",
+      "static": true,
+      "pic": true,
+      "cmakeVersion": "cmake version 3.28.3",
+      "cxxRuntimeLink": [
+        "-L/home/lezi/majffmpeg-ohos/ndk/llvm/lib/aarch64-linux-ohos",
+        "-l:libc++_static.a",
+        "-l:libc++abi.a",
+        "-l:libunwind.a",
+        "-lm"
+      ]
+    },
+    "libvpx": {
+      "source": {
+        "version": "1.17.0",
+        "repository": "https://chromium.googlesource.com/webm/libvpx",
+        "tag": "v1.17.0",
+        "commit": "6df3ec34557879fff673706f4a1d9fbd0f3a6f0e",
+        "license": "BSD-3-Clause",
+        "licenseFiles": [
+          "LICENSE",
+          "PATENTS",
+          "AUTHORS",
+          "third_party/x86inc/LICENSE"
+        ]
+      },
+      "configure": [
+        "--prefix=/home/lezi/majffmpeg-ohos/build/software-ohos-arm64-0b1c31574955/libvpx/install",
+        "--target=generic-gnu",
+        "--enable-pic",
+        "--enable-static",
+        "--disable-shared",
+        "--disable-examples",
+        "--disable-tools",
+        "--disable-docs",
+        "--disable-unit-tests",
+        "--disable-install-bins",
+        "--disable-vp8",
+        "--enable-vp9",
+        "--enable-vp9-encoder",
+        "--disable-vp9-decoder",
+        "--disable-runtime-cpu-detect"
+      ],
+      "archive": "libvpx.a",
+      "bytes": 1346248,
+      "sha256": "316c13c6e0c1257bba37965088671a6a8114044082e3b07a3336e991cefb2154",
+      "static": true,
+      "pic": true
+    },
+    "libaom": {
+      "source": {
+        "version": "3.13.3",
+        "repository": "https://aomedia.googlesource.com/aom",
+        "tag": "v3.13.3",
+        "commit": "92d4c37fbdd08944a0e721bbaeb13318f10aebb0",
+        "license": "BSD-2-Clause and AOM Patent License 1.0",
+        "licenseFiles": [
+          "LICENSE",
+          "PATENTS",
+          "AUTHORS",
+          "third_party/x86inc/LICENSE",
+          "third_party/vector/LICENSE",
+          "third_party/fastfeat/LICENSE",
+          "third_party/highway/LICENSE-BSD3"
+        ]
+      },
+      "configure": [
+        "/usr/bin/cmake",
+        "-S",
+        "/home/lezi/majffmpeg-ohos/build/toolchains/libaom-92d4c37fbdd0",
+        "-B",
+        "/home/lezi/majffmpeg-ohos/build/software-ohos-arm64-0b1c31574955/libaom/build",
+        "-G",
+        "Ninja",
+        "-DCMAKE_MAKE_PROGRAM=/usr/bin/ninja",
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+        "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+        "-DCMAKE_INSTALL_LIBDIR=lib",
+        "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY",
+        "-DCMAKE_SYSTEM_PROCESSOR=arm64",
+        "-DCMAKE_SYSTEM_NAME=Linux",
+        "-DCMAKE_C_COMPILER=/home/lezi/majffmpeg-ohos/llvm/bin/clang",
+        "-DCMAKE_CXX_COMPILER=/home/lezi/majffmpeg-ohos/llvm/bin/clang++",
+        "-DCMAKE_AR=/home/lezi/majffmpeg-ohos/llvm/bin/llvm-ar",
+        "-DCMAKE_RANLIB=/home/lezi/majffmpeg-ohos/llvm/bin/llvm-ranlib",
+        "-DCMAKE_SYSROOT=/home/lezi/majffmpeg-ohos/ndk/sysroot",
+        "-DCMAKE_C_FLAGS=--target=aarch64-linux-ohos -D__MUSL__ -resource-dir=/home/lezi/majffmpeg-ohos/build/compiler-runtimes/ohos-arm64/1b3d96ebecf9 -Wno-availability --sysroot=/home/lezi/majffmpeg-ohos/ndk/sysroot",
+        "-DCMAKE_CXX_FLAGS=--target=aarch64-linux-ohos -D__MUSL__ -resource-dir=/home/lezi/majffmpeg-ohos/build/compiler-runtimes/ohos-arm64/1b3d96ebecf9 -Wno-availability -stdlib++-isystem /home/lezi/majffmpeg-ohos/ndk/llvm/include/libcxx-ohos/include/c++/v1 --sysroot=/home/lezi/majffmpeg-ohos/ndk/sysroot",
+        "-DCMAKE_EXE_LINKER_FLAGS=-L/home/lezi/majffmpeg-ohos/ndk/llvm/lib/aarch64-linux-ohos --sysroot=/home/lezi/majffmpeg-ohos/ndk/sysroot",
+        "-DCMAKE_SHARED_LINKER_FLAGS=-L/home/lezi/majffmpeg-ohos/ndk/llvm/lib/aarch64-linux-ohos --sysroot=/home/lezi/majffmpeg-ohos/ndk/sysroot",
+        "-DCMAKE_INSTALL_PREFIX=/home/lezi/majffmpeg-ohos/build/software-ohos-arm64-0b1c31574955/libaom/install",
+        "-DBUILD_SHARED_LIBS=OFF",
+        "-DCONFIG_PIC=1",
+        "-DCONFIG_AV1_ENCODER=1",
+        "-DCONFIG_AV1_DECODER=0",
+        "-DCONFIG_AV1_HIGHBITDEPTH=1",
+        "-DENABLE_EXAMPLES=OFF",
+        "-DENABLE_TESTS=OFF",
+        "-DENABLE_TOOLS=OFF",
+        "-DENABLE_DOCS=OFF",
+        "-DAOM_TARGET_CPU=generic",
+        "-DCMAKE_HAVE_LIBC_PTHREAD=1",
+        "-DCMAKE_HAVE_PTHREADS_CREATE=0",
+        "-DCMAKE_HAVE_PTHREAD_CREATE=0",
+        "-DTHREADS_HAVE_PTHREAD_ARG=0",
+        "-DCMAKE_USE_PTHREADS_INIT=1",
+        "-DCMAKE_THREAD_LIBS_INIT="
+      ],
+      "archive": "libaom.a",
+      "bytes": 5565050,
+      "sha256": "0344131f4394b31cba3700c91094b7de50dfa63a81988c5faa2bf3ef0d0051d4",
+      "static": true,
+      "pic": true,
+      "cmakeVersion": "cmake version 3.28.3"
+    }
+  },
+  "audioCodecBuilds": {
+    "opus": {
+      "source": {
+        "version": "1.6.1",
+        "url": "https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz",
+        "sha256": "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1",
+        "license": "BSD-3-Clause",
+        "licenseFiles": [
+          "COPYING"
+        ]
+      },
+      "configure": [
+        "/usr/bin/cmake",
+        "-S",
+        "/home/lezi/majffmpeg-ohos/build/toolchains/opus-1.6.1",
+        "-B",
+        "/home/lezi/majffmpeg-ohos/build/audio-ohos-arm64-2201cb97d48b/opus/build",
+        "-G",
+        "Ninja",
+        "-DCMAKE_MAKE_PROGRAM=/usr/bin/ninja",
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+        "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+        "-DCMAKE_INSTALL_LIBDIR=lib",
+        "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY",
+        "-DCMAKE_SYSTEM_PROCESSOR=arm64",
+        "-DCMAKE_SYSTEM_NAME=Linux",
+        "-DCMAKE_C_COMPILER=/home/lezi/majffmpeg-ohos/llvm/bin/clang",
+        "-DCMAKE_CXX_COMPILER=/home/lezi/majffmpeg-ohos/llvm/bin/clang++",
+        "-DCMAKE_AR=/home/lezi/majffmpeg-ohos/llvm/bin/llvm-ar",
+        "-DCMAKE_RANLIB=/home/lezi/majffmpeg-ohos/llvm/bin/llvm-ranlib",
+        "-DCMAKE_SYSROOT=/home/lezi/majffmpeg-ohos/ndk/sysroot",
+        "-DCMAKE_C_FLAGS=--target=aarch64-linux-ohos -D__MUSL__ -resource-dir=/home/lezi/majffmpeg-ohos/build/compiler-runtimes/ohos-arm64/1b3d96ebecf9 -Wno-availability --sysroot=/home/lezi/majffmpeg-ohos/ndk/sysroot",
+        "-DCMAKE_CXX_FLAGS=--target=aarch64-linux-ohos -D__MUSL__ -resource-dir=/home/lezi/majffmpeg-ohos/build/compiler-runtimes/ohos-arm64/1b3d96ebecf9 -Wno-availability -stdlib++-isystem /home/lezi/majffmpeg-ohos/ndk/llvm/include/libcxx-ohos/include/c++/v1 --sysroot=/home/lezi/majffmpeg-ohos/ndk/sysroot",
+        "-DCMAKE_EXE_LINKER_FLAGS=-L/home/lezi/majffmpeg-ohos/ndk/llvm/lib/aarch64-linux-ohos --sysroot=/home/lezi/majffmpeg-ohos/ndk/sysroot",
+        "-DCMAKE_SHARED_LINKER_FLAGS=-L/home/lezi/majffmpeg-ohos/ndk/llvm/lib/aarch64-linux-ohos --sysroot=/home/lezi/majffmpeg-ohos/ndk/sysroot",
+        "-DCMAKE_INSTALL_PREFIX=/home/lezi/majffmpeg-ohos/build/audio-ohos-arm64-2201cb97d48b/opus/install",
+        "-DBUILD_SHARED_LIBS=OFF",
+        "-DOPUS_BUILD_SHARED_LIBRARY=OFF",
+        "-DOPUS_BUILD_TESTING=OFF",
+        "-DOPUS_BUILD_PROGRAMS=OFF",
+        "-DOPUS_INSTALL_PKG_CONFIG_MODULE=ON",
+        "-DOPUS_DRED=OFF",
+        "-DOPUS_OSCE=OFF"
+      ],
+      "archive": "libopus.a",
+      "bytes": 794162,
+      "sha256": "f714b7905ff34c8443439faff5b57f3a32bb007682979aa8adbd0c2bb74c2905",
+      "static": true,
+      "pic": true
+    },
+    "lame": {
+      "source": {
+        "version": "3.100",
+        "url": "https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz",
+        "sha256": "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e",
+        "license": "LGPL-2.0-or-later",
+        "licenseFiles": [
+          "COPYING"
+        ]
+      },
+      "configure": [
+        "--prefix=/home/lezi/majffmpeg-ohos/build/audio-ohos-arm64-2201cb97d48b/lame/install",
+        "--host=aarch64-linux-gnu",
+        "--enable-static",
+        "--disable-shared",
+        "--with-pic",
+        "--disable-frontend",
+        "--disable-decoder",
+        "--disable-analyzer-hooks",
+        "--disable-nasm"
+      ],
+      "archive": "libmp3lame.a",
+      "bytes": 367960,
+      "sha256": "73f0f23f18079faa619ae5dfeb47ce2f1a2af68527eaa79a00b8d5234396014c",
+      "static": true,
+      "pic": true
+    }
+  },
+  "sourcePatches": [
+    {
+      "file": "patches/amf-rate-control.patch",
+      "sha256": "c0604b924b6ae1ee718c045d34f1448ebb78652ccacadfdb54799810c69e17f7",
+      "versionMarker": "MajdataPlay-AMF-RC-v1-c0604b924b6a",
+      "stagedFile": "amf-rate-control.patch"
+    },
+    {
+      "file": "patches/x265-parameter-check.patch",
+      "sha256": "5b457330f94aa63e539798ae28b3ffcd05388a58a29ba49546da79b944e0f0de",
+      "versionMarker": "MajdataPlay-X265-Params-v1-5b457330f94a",
+      "stagedFile": "x265-parameter-check.patch"
+    },
+    {
+      "file": "patches/qsv-rate-control.patch",
+      "sha256": "1404604176957ff80f805c542d2fdcd5ccdeb7107a21f7f738fbdb3a7eab740c",
+      "versionMarker": "MajdataPlay-QSV-RC-v1-140460417695",
+      "stagedFile": "qsv-rate-control.patch"
+    },
+    {
+      "file": "patches/ohcodec-buffers.patch",
+      "sha256": "b39fb6b94c3c05257bc0e085e0cff0eed424ac5cdadb56b957a44251691dbe21",
+      "versionMarker": "MajdataPlay-OHCodec-Buffers-v1-b39fb6b94c3c",
+      "stagedFile": "ohcodec-buffers.patch"
+    }
+  ],
+  "buildDependencyLicenses": [
+    {
+      "file": "dav1d.LICENSE.txt",
+      "sha256": "b7fc54472d14c149d9a7dff4b2696243c018a4a1127e31f0f3cdf7c60c10ccc1",
+      "license": "BSD-2-Clause"
+    },
+    {
+      "file": "x264.LICENSE.txt",
+      "sha256": "39141703b08632500ed83abea8bea8b3e9bc01edae0ec844f8fd019b46e8a028",
+      "license": "GPL-2.0-or-later",
+      "sourceCommit": "b35605ace3ddf7c1a5d67a2eb553f034aef41d55"
+    },
+    {
+      "file": "x265.LICENSE.txt",
+      "sha256": "60649933e4f5a09c0896651455535e767cf04739e2b5ae275bd377d97d7e8c9f",
+      "license": "GPL-2.0-or-later",
+      "sourceCommit": "1d117bed4747758b51bd2c124d738527e30392cb"
+    },
+    {
+      "file": "libvpx.LICENSE.txt",
+      "sha256": "306ba4f4fd6f5bf9be5e68929498d10bf053bd99db48c9fa03b627f282e764c1",
+      "license": "BSD-3-Clause",
+      "sourceCommit": "6df3ec34557879fff673706f4a1d9fbd0f3a6f0e"
+    },
+    {
+      "file": "libaom.LICENSE.txt",
+      "sha256": "935b57edbc3c5f966c06a306c3bd9a933e843ebfd6580047918b960f68fb0d03",
+      "license": "BSD-2-Clause and AOM Patent License 1.0",
+      "sourceCommit": "92d4c37fbdd08944a0e721bbaeb13318f10aebb0"
+    },
+    {
+      "file": "opus.LICENSE.txt",
+      "sha256": "6a3b984cd9b7f33d0e0b8b7a364ec55b5c087be3134455fdfb5cad9d3fb1cf02",
+      "license": "BSD-3-Clause",
+      "sourceSha256": "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1"
+    },
+    {
+      "file": "lame.LICENSE.txt",
+      "sha256": "0a9f029e1a0177b7446792f8a36bb53ba7abdfc20b7339ecdee56614d1b25b24",
+      "license": "LGPL-2.0-or-later",
+      "sourceSha256": "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e"
+    },
+    {
+      "file": "compiler-runtime.LICENSE.txt",
+      "sha256": "f7270d0cf21c7ed1bbf99e834cbb1ed9efbb43a7fc5506f6c79b01eb0eef589e",
+      "license": "Apache-2.0 WITH LLVM-exception and OpenHarmony NDK runtime notices",
+      "runtimeArchives": [
+        {
+          "file": "libc++_static.a",
+          "bytes": 10707806,
+          "sha256": "c5acff9cc05b3ef19fd9c6f569221a328c77d8fd3dd4bcd86f4ee71d92636ec8"
+        },
+        {
+          "file": "libc++abi.a",
+          "bytes": 2033792,
+          "sha256": "12b33a2d42d0d2fc73a0a25cb43ed09be9fe84a5cce7a8269982c89b2eb9ed3f"
+        },
+        {
+          "file": "libunwind.a",
+          "bytes": 295834,
+          "sha256": "7a526bcac2c9ee3281ea75631e7422d97c26838f3b2bd34b7b5cf302a7847745"
+        }
+      ],
+      "sourceNotices": [
+        {
+          "file": "/home/lezi/majffmpeg-ohos/ndk/llvm/NOTICE",
+          "sha256": "636907296da575ead84810f7caa8a3c804c4416b7ef8290e3ee103277195bc04"
+        }
+      ]
+    }
+  ],
+  "verifiedHardwareBackends": [
+    "OHCODEC",
+    "H264_OH_DECODER",
+    "HEVC_OH_DECODER",
+    "H264_OH_ENCODER",
+    "HEVC_OH_ENCODER"
+  ],
+  "openHarmony": {
+    "sdkVersion": "26.0.1.130",
+    "sdkApi": 26,
+    "compiler": "Ubuntu clang version 18.1.3 (1ubuntu1)",
+    "minimumApi": 13,
+    "systemSymbols": {
+      "OH_AVBuffer_GetAddr": 11,
+      "OH_AVBuffer_GetBufferAttr": 11,
+      "OH_AVBuffer_GetCapacity": 11,
+      "OH_AVBuffer_SetBufferAttr": 11,
+      "OH_AVCODEC_MIMETYPE_VIDEO_AVC": 9,
+      "OH_AVCODEC_MIMETYPE_VIDEO_HEVC": 10,
+      "OH_AVCapability_GetName": 10,
+      "OH_AVCodec_GetCapabilityByCategory": 10,
+      "OH_AVFormat_Create": 9,
+      "OH_AVFormat_Destroy": 9,
+      "OH_AVFormat_DumpInfo": 9,
+      "OH_AVFormat_GetDoubleValue": 9,
+      "OH_AVFormat_GetIntValue": 9,
+      "OH_AVFormat_SetDoubleValue": 9,
+      "OH_AVFormat_SetIntValue": 9,
+      "OH_AVFormat_SetLongValue": 9,
+      "OH_MD_KEY_BITRATE": 9,
+      "OH_MD_KEY_COLOR_PRIMARIES": 10,
+      "OH_MD_KEY_FRAME_RATE": 9,
+      "OH_MD_KEY_HEIGHT": 9,
+      "OH_MD_KEY_I_FRAME_INTERVAL": 9,
+      "OH_MD_KEY_MATRIX_COEFFICIENTS": 10,
+      "OH_MD_KEY_PIXEL_FORMAT": 9,
+      "OH_MD_KEY_RANGE_FLAG": 10,
+      "OH_MD_KEY_TRANSFER_CHARACTERISTICS": 10,
+      "OH_MD_KEY_VIDEO_ENCODE_BITRATE_MODE": 9,
+      "OH_MD_KEY_VIDEO_PIC_HEIGHT": 12,
+      "OH_MD_KEY_VIDEO_PIC_WIDTH": 12,
+      "OH_MD_KEY_VIDEO_SAR": 12,
+      "OH_MD_KEY_VIDEO_SLICE_HEIGHT": 12,
+      "OH_MD_KEY_VIDEO_STRIDE": 12,
+      "OH_MD_KEY_WIDTH": 9,
+      "OH_NativeWindow_DestroyNativeWindow": 8,
+      "OH_VideoDecoder_Configure": 9,
+      "OH_VideoDecoder_CreateByName": 9,
+      "OH_VideoDecoder_Destroy": 9,
+      "OH_VideoDecoder_Flush": 9,
+      "OH_VideoDecoder_FreeOutputBuffer": 11,
+      "OH_VideoDecoder_GetOutputDescription": 9,
+      "OH_VideoDecoder_Prepare": 9,
+      "OH_VideoDecoder_PushInputBuffer": 11,
+      "OH_VideoDecoder_RegisterCallback": 11,
+      "OH_VideoDecoder_RenderOutputBuffer": 11,
+      "OH_VideoDecoder_SetSurface": 9,
+      "OH_VideoDecoder_Start": 9,
+      "OH_VideoDecoder_Stop": 9,
+      "OH_VideoEncoder_Configure": 9,
+      "OH_VideoEncoder_CreateByName": 9,
+      "OH_VideoEncoder_Destroy": 9,
+      "OH_VideoEncoder_Flush": 9,
+      "OH_VideoEncoder_FreeOutputBuffer": 11,
+      "OH_VideoEncoder_GetInputDescription": 10,
+      "OH_VideoEncoder_GetSurface": 9,
+      "OH_VideoEncoder_NotifyEndOfStream": 9,
+      "OH_VideoEncoder_Prepare": 9,
+      "OH_VideoEncoder_PushInputBuffer": 11,
+      "OH_VideoEncoder_RegisterCallback": 11,
+      "OH_VideoEncoder_Start": 9,
+      "OH_VideoEncoder_Stop": 9
+    }
+  }
+}
