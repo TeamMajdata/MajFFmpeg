@@ -34,7 +34,7 @@
 
 所有会被 Unity 导入的文件（包括 `package.json`、`LICENSE`、`MIGRATION.md`）都带 `.meta`，放进其他工程时不会生成新文件，GUID 与 MajdataPlay 内置目录时相同。
 
-依赖：Unity 6000.3.17f1；`com.unity.burst`、`com.unity.mathematics`；录制另需 `com.unity.render-pipelines.core`；测试需 `com.unity.test-framework`。
+依赖：Unity 6000.3.17f1（OpenHarmony Player 使用团结引擎，见下文「OpenHarmony」）；`com.unity.burst`、`com.unity.mathematics`；录制另需 `com.unity.render-pipelines.core`；测试需 `com.unity.test-framework`。
 
 ### 作为 Git 子模块（MajdataPlay 的方式）
 
@@ -142,7 +142,7 @@ Windows 三种渲染 API 优先使用与 Unity 同适配器的独立 D3D11VA 设
 
 解码与纹理偏好在下一次打开媒体时应用，修改设置不会重标记或中断当前会话。Inspector 的 Preferred Decoder Type 提供 Software/Hardware 选择，旧场景序列化的硬件偏好保持兼容。
 
-AV1 软件解码使用构建时静态链接的 `libdav1d`（也兼容包含 `libaom-av1` 的同 ABI 构建）；硬件路径单独选择 FFmpeg 的 `av1` 或 Android 的 `av1_mediacodec`。FFmpeg 内置 `av1` 本身不能执行软件解码，不能把成功打开它视为软件回退成功。旧原生库未包含这些软件解码器时，会明确提示重建；仅更新 C# 代码无法补齐 AV1 解码能力。按 `Tools~/FFmpeg` 重建对应平台库后，重启已加载旧库的 Unity Editor / Player。
+AV1 软件解码使用构建时静态链接的 `libdav1d`（也兼容包含 `libaom-av1` 的同 ABI 构建）；硬件路径单独选择 FFmpeg 的 `av1` 或 Android 的 `av1_mediacodec`；OpenHarmony 没有对应的硬件解码器，AV1 始终使用软件解码。FFmpeg 内置 `av1` 本身不能执行软件解码，不能把成功打开它视为软件回退成功。旧原生库未包含这些软件解码器时，会明确提示重建；仅更新 C# 代码无法补齐 AV1 解码能力。按 `Tools~/FFmpeg` 重建对应平台库后，重启已加载旧库的 Unity Editor / Player。
 
 项目原生库的 AV1 8-bit / 10-bit 软件路径覆盖 Windows x86/x64、Linux x64、Android ARMv7/ARM64、macOS x64/ARM64 和 iOS ARM64；构建脚本也支持 iOS 模拟器 ARM64/x64。10-bit 解码后仍通过现有 RGBA32 软件上传路径显示，不代表 HDR 输出或完整保留 10-bit 显示精度。各目标的实际运行范围见 [验证记录](Tools~/Tests/FFmpegValidation/RESULTS.md)。
 
@@ -154,7 +154,7 @@ AV1 软件解码使用构建时静态链接的 `libdav1d`（也兼容包含 `lib
 
 MajdataPlay 在其仓库的 `Assets/Scripts/Misc/Diagnostics/MajDebugFFmpegLogSink.cs` 中安装自己的 sink（`SubsystemRegistration` 时及每次 Editor 域重载后），把日志按相同级别以 tag `FFmpeg` 写入 `MajDebug`；日志落盘与过滤沿用项目的 `MajDebug.SetLogWriter` / `MinLogLevel` 配置。
 
-设备描述区分 Unity 渲染 GPU 和解码设备：共享路径会注明是否匹配 Unity，独立硬件解码设备标为 FFmpeg/系统默认设备，不能将渲染 GPU 型号当成已查询到的独立解码设备型号。Android 的 `h264_mediacodec` 等名称是 FFmpeg 包装器名称；厂商 OMX/C2 组件名未通过其公共 API 暴露。`DecoderType=Hardware` 表示正在使用平台硬件解码后端；VideoToolbox 对 HEVC/ProRes 等编码允许系统内部选择实现，不能仅据后端类型断言所有编码都在物理硬件上执行。
+设备描述区分 Unity 渲染 GPU 和解码设备：共享路径会注明是否匹配 Unity，独立硬件解码设备标为 FFmpeg/系统默认设备，不能将渲染 GPU 型号当成已查询到的独立解码设备型号。Android 的 `h264_mediacodec`、OpenHarmony 的 `h264_ohcodec` 等名称是 FFmpeg 包装器名称；厂商组件名未通过其公共 API 暴露。`DecoderType=Hardware` 表示正在使用平台硬件解码后端；VideoToolbox 对 HEVC/ProRes 等编码允许系统内部选择实现，不能仅据后端类型断言所有编码都在物理硬件上执行。
 
 启用 Unity Profiler 时，插件内部的 `FFmpegProfilerScope` 记录 `FFmpeg.Player.Update`、`Present`、`CpuUpload`，以及解码打开、读帧、seek、硬件帧下载、RGBA 转换和原生图像导入等作用域。调用处不再添加外围宏，由 `FFmpegProfilerScope` 与 Unity Profiler API 自身的 `Conditional` 控制采样调用。工作线程按 [Unity 的线程采样接口](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/Profiling.Profiler.BeginThreadProfiling.html) 注册为 `FFmpeg / Decoder`，并在退出时注销；其记录可在 Profiler Timeline 查看。这些计时覆盖 CPU 调用，不代表 GPU 命令执行时长。
 
@@ -174,17 +174,17 @@ CPU RGBA 上传路径按 `DecoderOptions.ConversionThreadCount`（默认在逻�
 | --- | --- | --- |
 | D3D11 | RGBA 上传 | 同适配器独立 D3D11VA 解码，工作线程在 GPU 上转为已完成 RGBA，渲染线程只复制；无 CPU 回读 |
 | D3D12 | RGBA 上传 | Windows：优先独立 D3D11VA 工作线程转换与共享复制；不支持时尝试 Unity D3D12 device 上的 D3D12VA；均无 CPU 回读 |
-| OpenGL / OpenGL ES | RGBA 上传 | Windows OpenGL Core：WGL_NV_DX_interop2 共享 D3D11VA 转换后的 RGBA 纹理；Linux/Android 可使用 VAAPI/MediaCodec 硬件解码后 CPU 上传 |
-| Vulkan | RGBA 上传 | Windows：优先独立 D3D11VA 工作线程转换与共享复制，再尝试 Vulkan Video。Linux/Android：优先 Vulkan Video，再尝试 VAAPI DMA-BUF/MediaCodec AHardwareBuffer；均无 CPU 像素回读 |
+| OpenGL / OpenGL ES | RGBA 上传 | Windows OpenGL Core：WGL_NV_DX_interop2 共享 D3D11VA 转换后的 RGBA 纹理；Linux/Android/OpenHarmony 可使用 VAAPI/MediaCodec/OHCodec 硬件解码后 CPU 上传 |
+| Vulkan | RGBA 上传 | Windows：优先独立 D3D11VA 工作线程转换与共享复制，再尝试 Vulkan Video。Linux/Android：优先 Vulkan Video，再尝试 VAAPI DMA-BUF/MediaCodec AHardwareBuffer。OpenHarmony：OHCodec native window。均无 CPU 像素回读 |
 | Metal | RGBA 上传 | VideoToolbox 的 NV12 CVPixelBuffer 通过 CVMetalTextureCache 零拷贝映射平面；着色器再在 GPU 转为 RGBA |
 
 Metal 的平面映射和 Windows OpenGL 的纹理映射不复制像素，但最终 RGBA 显示包含 GPU 转换。Windows 四条硬件路径都避免 CPU 像素回读/上传；D3D12、Vulkan 仍有 GPU copy，不能将其称为严格的端到端零拷贝。外部纹理必须保留帧引用直到 GPU 完成；原生桥接承担此生命周期，不应自行释放返回的 Texture。
 
-非严格模式下，共享不可用时仍先保留硬件解码：D3D11VA/VAAPI/VideoToolbox 在工作线程下载原始硬件帧并转为 RGBA；Android 重开无 Surface 的 MediaCodec 硬件 ByteBuffer 输出。Unity 主线程只上传已准备的 RGBA。该路径报告 `Hardware decode + CPU RGBA upload`，确实包含 CPU 像素传输；它失败后才改用 `Software RGBA upload`。恢复会保留播放/暂停状态与可 seek 输入的时间位置，输入打开及 I/O 仍在工作线程执行。
+非严格模式下，共享不可用时仍先保留硬件解码：D3D11VA/VAAPI/VideoToolbox 在工作线程下载原始硬件帧并转为 RGBA；Android 重开无 Surface 的 MediaCodec 硬件 ByteBuffer 输出，OpenHarmony 重开无 native window 的 OHCodec 硬件 NV12 输出。Unity 主线程只上传已准备的 RGBA。该路径报告 `Hardware decode + CPU RGBA upload`，确实包含 CPU 像素传输；它失败后才改用 `Software RGBA upload`。恢复会保留播放/暂停状态与可 seek 输入的时间位置，输入打开及 I/O 仍在工作线程执行。
 
-多显卡回退：Windows 通过 DXGI 枚举硬件适配器（排除 Microsoft Basic Render Driver 等软件适配器，序号即 FFmpeg D3D11VA 设备字符串），Linux 通过 `/sys/class/drm/renderD*` 枚举 DRM render node（跳过 `vgem`）。Unity 渲染用显卡按 `SystemInfo` 的 PCI vendor/device ID 识别并排在首位；识别不到时以系统默认（第一个）适配器代替。PCI ID 与名称完全相同的显卡只保留第一个：相同型号的编解码能力一致，虚拟显示适配器（如 MuMu、GameViewer）也会重复列出其渲染显卡。`HardwareFallbackRoute = OtherGpus` 时，Unity 显卡上的全部硬件路径（共享纹理、原生后端、硬解 + CPU 上传）创建设备、打开解码器失败或在 `get_format` 拒绝硬件格式后，解码器在同一工作线程上于下一块显卡创建独立 D3D11VA/VAAPI 设备，把尚未释放的同一 packet 重新送入，继续硬解并经 CPU 上传；其他显卡的纹理无法与 Unity 共享，因此这条路径必然包含 CPU 像素传输。所有显卡都失败后才打开多线程软件解码器。为保证拒绝发生在 packet 仍待发送时，还有后续显卡可试的硬件 codec 使用单线程。`SoftwareCodec` 或 `RequireHardwareDecoding` 时不尝试其他显卡。`DecoderDevice` 会注明设备序号/路径、PCI ID 及“Unity renderer GPU”/“other GPU”，`HardwareFallbackReason` 记录各显卡的失败原因。macOS/iOS 的 VideoToolbox 与 Android MediaCodec 由系统选择硬件，两种路线行为相同。
+多显卡回退：Windows 通过 DXGI 枚举硬件适配器（排除 Microsoft Basic Render Driver 等软件适配器，序号即 FFmpeg D3D11VA 设备字符串），Linux 通过 `/sys/class/drm/renderD*` 枚举 DRM render node（跳过 `vgem`）。Unity 渲染用显卡按 `SystemInfo` 的 PCI vendor/device ID 识别并排在首位；识别不到时以系统默认（第一个）适配器代替。PCI ID 与名称完全相同的显卡只保留第一个：相同型号的编解码能力一致，虚拟显示适配器（如 MuMu、GameViewer）也会重复列出其渲染显卡。`HardwareFallbackRoute = OtherGpus` 时，Unity 显卡上的全部硬件路径（共享纹理、原生后端、硬解 + CPU 上传）创建设备、打开解码器失败或在 `get_format` 拒绝硬件格式后，解码器在同一工作线程上于下一块显卡创建独立 D3D11VA/VAAPI 设备，把尚未释放的同一 packet 重新送入，继续硬解并经 CPU 上传；其他显卡的纹理无法与 Unity 共享，因此这条路径必然包含 CPU 像素传输。所有显卡都失败后才打开多线程软件解码器。为保证拒绝发生在 packet 仍待发送时，还有后续显卡可试的硬件 codec 使用单线程。`SoftwareCodec` 或 `RequireHardwareDecoding` 时不尝试其他显卡。`DecoderDevice` 会注明设备序号/路径、PCI ID 及“Unity renderer GPU”/“other GPU”，`HardwareFallbackReason` 记录各显卡的失败原因。macOS/iOS 的 VideoToolbox、Android MediaCodec 与 OpenHarmony OHCodec 由系统选择硬件，两种路线行为相同。
 
-Windows/Linux/Android 的 Vulkan 桥接必须保持 PluginImporter 的 **Preload** 开启，以便在 Unity 创建设备前协商视频队列、扩展和功能；Apple 桥接使用显式注册。替换原生库或更改该设置后重启 Editor。Windows/Linux/Android 桥接 ABI 为 **4**，Apple 保持 **2**。D3D12 需要 Unity D3D12 V8 插件接口，原生解码要求设备支持相应视频解码与视频处理格式；OpenGL 需要 WGL_NV_DX_interop2；Windows Vulkan 的 D3D11VA 共享回退需要 Win32 外部内存与 keyed mutex。
+Windows/Linux/Android/OpenHarmony 的 Vulkan 桥接必须保持 PluginImporter 的 **Preload** 开启，以便在 Unity 创建设备前协商视频队列、扩展和功能；Apple 桥接使用显式注册。替换原生库或更改该设置后重启 Editor。Windows/Linux/Android/OpenHarmony 桥接 ABI 为 **4**，Apple 保持 **2**。D3D12 需要 Unity D3D12 V8 插件接口，原生解码要求设备支持相应视频解码与视频处理格式；OpenGL 需要 WGL_NV_DX_interop2；Windows Vulkan 的 D3D11VA 共享回退需要 Win32 外部内存与 keyed mutex。
 
 Vulkan Video 路径要求 Vulkan 1.3、timeline semaphore、synchronization2、YCbCr 采样、对应编码的 video decode 扩展，以及可供 FFmpeg 独立使用的队列。插件保留 Unity 原有功能链，为 FFmpeg 分配独立队列，并用解码帧的 timeline semaphore 同步显示与帧复用。若驱动不接受扩展后的设备创建请求，会恢复 Unity 原本的设备请求，日志报告原因并尝试平台后端。当前原生 GPU 转换支持单图像 NV12/P010/P016 SDR 帧；不支持的布局、格式或 HDR 会触发明确的回退/错误。
 
@@ -198,7 +198,7 @@ Android GPU 路径需要 API 26+、Vulkan 1.1 与 AHardwareBuffer/外部同步/Y
 
 ## 平台与输入边界
 
-- Windows x86 / x64、Linux x64、Android ARMv7 / ARM64、macOS x64 / ARM64、iOS ARM64；使用各目标的原生库及正确 PluginImporter 设置。当前 Apple 产物最低 macOS 11 / iOS 15，构建需要 macOS 与 Xcode SDK。
+- Windows x86 / x64、Linux x64、Android ARMv7 / ARM64、OpenHarmony ARM64、macOS x64 / ARM64、iOS ARM64；使用各目标的原生库及正确 PluginImporter 设置。当前 Apple 产物最低 macOS 11 / iOS 15，构建需要 macOS 与 Xcode SDK。
 - Android APK/JAR 中的 StreamingAssets 不是普通文件：先通过 UnityWebRequest 复制到 `persistentDataPath` 再打开。普通本地路径、`file://` 和 FFmpeg 构建启用的 URL 协议可以使用；HTTPS 能力取决于构建的 TLS 后端。
 - 默认 I/O 超时 15 秒，探测大小、分析时长和图像大小均有上限。销毁对象通过 AVIO interrupt 中断阻塞 I/O；第三方协议若不检查该回调，工作线程仍需等它返回。
 - 软件路径处理 BT.601 / BT.709 / BT.2020 矩阵和 full/limited range，输出 RGBA8；支持常见 90° 倍数旋转。没有 HDR 色调映射、字幕、DRM 或音轨输出。
@@ -217,6 +217,38 @@ Android Player 在主线程的 Prepare 和重新创建回退会话时初始化 n
 **APK/JAR StreamingAssets 的边界不变**：`jar:file://...!/assets/...` 不是 SAF URI，也不是普通本地路径，仍需先通过 UnityWebRequest 提取编码文件再打开。托管归一化、Editor 初始化 guard 与 Windows 协议检查不调用 Android JNI；Android 两 ABI 的配置/二进制静态证据也不能替代设备验收。
 
 2026-10-12 已在 **Mi MIX 2S / Android 15 API 35 / Unity 6000.3.17f1 / IL2CPP ARM64 / ARMv7** 的隔离 Player 中验证真实 SAF/native content：**两个 ABI 各 39 assertions PASS**，包含未经硬件 warm-up 的软件 `h264`、硬件 `h264_mediacodec` + CPU RGBA 上传、播放/暂停、前后 seek、近 EOF loop、Stop/Close，以及持久化读取授权的进程重启复用。运行时 `avio_enum_protocols(input)` 实测包含 `content`；实际输入可 seek。这项结果不代表主游戏场景、所有 provider、不可 seek/云端输入、授权撤销、阻塞取消或 GPU 原生纹理共享均已通过；完整实机结果与复现命令另记于 `Tools~/Tests/FFmpegValidation/RESULTS.md` 和相邻 README。
+
+### OpenHarmony
+
+> 实机验证：**待完成**。以下内容来自代码和 FFmpeg 9.0.1 的 OHCodec 实现，目前只有托管代码的编译检查、原生库的交叉编译与静态校验，以及不使用真实 OHCodec 和 Vulkan 驱动的测试；在有实机记录之前，不代表播放、GPU 共享或录制已在设备上通过。
+
+| 项目 | 要求或范围 |
+| --- | --- |
+| 引擎 | 团结引擎 1.11（2022.3 API），IL2CPP |
+| 系统与架构 | OpenHarmony / HarmonyOS 5.0.1（API 13）或更高，仅 ARM64 |
+| 原生库 | `Native/OpenHarmony/arm64-v8a/` |
+| 硬件解码 | H.264、HEVC（`h264_ohcodec`、`hevc_ohcodec`） |
+| 软件解码 | 与其他平台相同；VP8、VP9、AV1、MPEG-4 等没有 OHCodec 解码器的编码始终使用软件解码 |
+| 硬件编码 | H.264、HEVC（`h264_ohcodec`、`hevc_ohcodec`） |
+
+Unity 6 不接受 `.asmdef` 和 `.meta` 中的 OpenHarmony 平台名，所以本仓库中的程序集定义不列出该平台，OpenHarmony 原生库的 `.meta` 也对所有平台禁用。用团结引擎构建前，需在工程副本中为程序集加入 `OpenHarmony`，并为该平台启用这些库，其中 `libFFmpegUnityBridge.so` 必须保持 Preload 开启；MajdataPlay 由其仓库的 `Tools/Tuanjie/convert_project.py` 完成。
+
+解码依次尝试以下路径，每次回退都会在日志和 `HardwareFallbackReason` 中注明原因：
+
+1. OHCodec 输出到 native window，图像导入 Unity 的 Vulkan 设备，不经过 CPU 像素传输。需要 Vulkan 图形后端、`VK_OHOS_external_memory` 与 YCbCr 转换，且桥接库须在引擎创建 Vulkan 设备之前加载；只支持 SDR 的 BT.601 / BT.709，HDR 与 BT.2020 会改用下一路径。解码器的输出缓冲数量有限，因此最多有 3 帧排队等待显示。
+2. 同一硬件解码器不使用 native window，输出 NV12，转为 RGBA 后由 CPU 上传。
+3. 软件解码。`RequireHardwareDecoding = true` 时只允许第 1 种路径，否则报错。
+
+编码没有对应的 OHCodec 解码器时不会尝试前两种路径，只记录一条 Info 日志。前两种路径都禁止 OHCodec 选用系统的软件 codec。
+
+录制经 Unity 回读取得画面，再交给 OHCodec 或软件编码器：
+
+- OHCodec 只接受目标码率和 CBR/VBR 模式，FFmpeg 的包装器没有最大码率设置；`MaximumBitRate` 不受约束，`IsMaximumBitRateEnforced` 为 false。
+- 包装器不把色彩信息交给 OHCodec，BT.709 limited-range 只写入容器。
+- 编码器在首个关键帧才给出参数集，文件头推迟到那时写入；没有产生关键帧的录制会在结束时报错。
+- 打开失败时使用同格式软件编码器，`RequireHardwareEncoding = true` 时报错。
+
+输入必须是应用可以直接打开的路径，例如沙箱中的 `persistentDataPath`，或 FFmpeg 构建启用的 URL 协议。安装包 rawfile 中的 StreamingAssets 需先提取到沙箱。文件选择器返回的 `file://docs/...` URI 不是沙箱路径，插件不转换，由宿主先复制文件。
 
 ## Camera 录制
 
@@ -288,6 +320,8 @@ CBR 设置目标码率以及相同的 min/max；VBR 使用独立目标和最大�
 `EncoderOptions.HardwareFallbackRoute` 决定 Unity 渲染用显卡没有可用硬件编码器时的路线（显卡枚举与识别同上文解码部分）：默认 `OtherGpus` 按系统顺序尝试其余显卡，全部失败再使用同格式软件编码；`SoftwareCodec` 直接使用软件编码。Windows 上 NVIDIA 显卡使用 NVENC：按 DXGI 适配器 LUID 匹配 CUDA 设备序号（`cuDeviceGetLuid`，需要驱动自带的 `nvcuda.dll`）并设置 NVENC 的 `gpu` 选项（在本机 NVIDIA 驱动上，交给 NVENC 一个 D3D11 设备虽能打开会话，但提交 CPU 帧会返回 EINVAL，因此不采用该方式）；AMD 显卡使用 AMF，把该适配器上创建的 D3D11 设备交给编码器派生 AMF 上下文；Intel 显卡使用 QSV（`h264_qsv`、`hevc_qsv`、`av1_qsv`、`vp9_qsv`），由该适配器上的 D3D11 设备派生 QSV 设备，会话因此运行在这块显卡上；CPU 帧均由编码器自行上传。其他厂商没有经过检查的 Windows 硬件编码器，直接跳到下一块显卡。Linux 上 NVIDIA 显卡使用 NVENC（按 PCI 位置匹配 CUDA 设备序号，需要 `libcuda.so.1`），Intel 显卡先在其 render node 上尝试 VAAPI、再尝试由同一 render node 派生的 QSV，其他显卡使用 VAAPI。QSV 依赖原生库中带 `MajdataPlay-QSV-RC-v1-…` 标记的码率控制检查补丁（Intel runtime 修正码率模式、目标/峰值码率或 VBV 缓冲时打开失败），缺少标记的旧库会拒绝 QSV 并按同格式回退；QSV 只能用目标码率等于最大码率表达 CBR，因此峰值等于目标的 VBR 请求不选用 QSV。QSV 运行时由 Intel 显卡驱动提供，录制器只链接静态 Intel VPL dispatcher。显卡列表不可用时沿用 FFmpeg 默认设备。成功切换到其他显卡时 `HardwareFallbackReason` 记录 Unity 显卡的失败原因，`EncoderDevice` 报告实际显卡。
 
 Android API 29+ 的 MediaCodec 硬件录制会通过宿主安装的 `FFmpegMediaCodec.EncoderQuery` 查询请求的 CBR/VBR 模式、尺寸、帧率、码率范围和 CPU 输入格式，并以实际硬件组件名打开。未安装查询时与没有可用组件一样处理。允许软件回退时会使用同格式软件编码，`HardwareFallbackReason` 与警告日志注明缺少该查询。CBR 选择驱动的恒定码率算法，不要求编码器插入 filler 填满目标；两种模式均不保证最大码率或 VBV 上限，`IsMaximumBitRateEnforced` 为 false。设备不支持所请求的模式时，回退至同格式软件编码并记录具体原因。
+
+OpenHarmony 的 H.264/HEVC 硬件录制使用 `h264_ohcodec` / `hevc_ohcodec`，不需要宿主安装查询；其他格式直接使用软件编码。限制见「OpenHarmony」。
 
 各平台构建配置包含 `libx264`（H.264）、`libx265`（HEVC/H.265）、`libvpx-vp9`（VP9）、`libaom-av1`（AV1）和 MPEG-4 Part 2 软件编码，以及录制 muxer；均支持选择 CBR/VBR。H.264 CBR 可以写入 MP4，x265 打开时检查参数是否被接受。构建配置、依赖许可及 NVENC/AMF/VAAPI/VideoToolbox 条件见 [Tools~/FFmpeg](Tools~/FFmpeg/README.md)。启用 x264/x265 后，FFmpeg 产物使用 GPLv3 或后续版本许可。历史播放专用或仅 MPEG4 的原生库仍需要替换，并重启已加载旧库的 Editor/Player。AMF 必须包含构建脚本应用的码率检查补丁，x265 必须包含参数检查补丁：原生配置中的能力标记必须匹配当前补丁；旧未检查的实现会明确拒绝。
 
