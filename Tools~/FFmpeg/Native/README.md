@@ -13,6 +13,7 @@ Native companion to `FFmpegVideoPlayer`. It links the same **libavutil 61** ABI 
 | OpenGL Core / Windows | D3D11VA → RGBA registered with WGL_NV_DX_interop2 | Converted RGBA allocation shared with Unity GL texture; render-context lock/unlock; no CPU pixel transfer |
 | Vulkan / Linux fallback | VAAPI → DRM PRIME separate R8/RG8 layers → modifier-aware DMA-BUF import | GPU NV12 conversion and copy into Unity RGBA8; no CPU pixel mapping/readback |
 | Vulkan / Android API 26+ fallback | Hardware MediaCodec → PRIVATE AImage/AHardwareBuffer → Vulkan external image and YCbCr sampler | GPU color conversion and copy into Unity RGBA8; acquire sync-fd semaphore and foreign queue ownership; no CPU pixel mapping/readback |
+| Vulkan / OpenHarmony API 13+ | Hardware OHCodec → consumer surface → OH_NativeBuffer → Vulkan external image and YCbCr sampler | GPU color conversion and copy into Unity RGBA8; the decode worker waits for the producer fence, foreign queue ownership; no CPU pixel mapping/readback |
 | OpenGL on Linux / OpenGL ES on Android | VAAPI hardware-frame download / MediaCodec ByteBuffer output, when the decoder supports it | CPU RGBA conversion and texture upload; software decoding is the final fallback. Native EGLImage/dma-buf texture sharing is not implemented |
 
 This table describes the implemented bridge, not the full capabilities of those graphics APIs. Cross-API import uses explicit OS sharing handles on the same adapter; raw texture pointers are never reinterpreted as another API's objects.
@@ -31,7 +32,7 @@ The Windows output texture is native typed RGBA UNORM, since video-processor out
 
 D3D12 uses Unity V8 plug-in events: a render-thread event requests COPY_DEST state, followed by a flushed submission-thread event. Its preferred D3D11VA route copies worker-completed shared RGBA, with a shared producer fence and an independent presentation completion fence. The native D3D12VA fallback wraps Unity's device in an owned FFmpeg device reference, checks the decoded frame's fence, converts NV12 to RGBA using D3D12 video processing, and submits the copy after the processing fence. Completion fences retain the frame, processing resources and Unity target. D3D11 and D3D12 never signal the same fence from competing queues. The Windows Vulkan shared importer enables external-memory/keyed-mutex device extensions through the preload hook, matches the device LUID, acquires producer key 0, releases key 1 and performs a GPU copy through Unity's synchronized queue callback. It releases key 0 only after the copy. WGL registers, locks, unlocks and unregisters on the owning GL context. A retirement ticket keeps the Unity GL texture alive until unregister succeeds; a failed driver cleanup retains storage instead of deleting a registered GL name.
 
-Vulkan plug-ins must have **Preload enabled** for extension interception before device creation. Capability and asynchronous submission failures produce a diagnostic. The player's strict GPU mode rejects unsupported configurations and never uploads CPU pixels, including pixels from a hardware decoder; ordinary hardware-preferred mode can recover through hardware download before attempting software decoding. Restart the Editor when updating the bridge. Windows, Linux and Android use ABI 4; Apple retains ABI 2. A GPU color conversion or copy is explicitly reported as such, never as strict decoded-plane zero-copy.
+Vulkan plug-ins must have **Preload enabled** for extension interception before device creation. Capability and asynchronous submission failures produce a diagnostic. The player's strict GPU mode rejects unsupported configurations and never uploads CPU pixels, including pixels from a hardware decoder; ordinary hardware-preferred mode can recover through hardware download before attempting software decoding. Restart the Editor when updating the bridge. Windows, Linux, Android and OpenHarmony use ABI 4; Apple retains ABI 2. A GPU color conversion or copy is explicitly reported as such, never as strict decoded-plane zero-copy.
 
 On Windows, the Unity loader treats `VK_SUBOPTIMAL_KHR` from `vkAcquireNextImageKHR` / `vkAcquireNextImage2KHR` as successful acquisition. This works around an observed Unity 6000.3.17f1 startup crash: Unity enters its swapchain refresh path inside acquisition, then dereferences a null image entry using the acquired index. Vulkan guarantees a usable acquired image for this result; the bridge preserves its index, semaphore and fence and allows that frame to finish. `vkQueuePresentKHR`, window-driven recreation, `VK_ERROR_OUT_OF_DATE_KHR`, timeouts and other errors retain their original behavior. FFmpeg's loader and the Linux/Android paths are unchanged. This compatibility workaround addresses the observed suboptimal-acquisition branch, not every possible swapchain or driver failure. See the [Vulkan acquisition contract](https://docs.vulkan.org/spec/latest/chapters/VK_KHR_surface/wsi.html#vkAcquireNextImageKHR).
 
@@ -77,6 +78,22 @@ Android's decode worker renders each MediaCodec output into an `AImageReader` wi
 
 Android is compiled at API 23 while AImage/AHardwareBuffer functions are resolved dynamically; native GPU image interop requires API 26+. MediaCodec ByteBuffer decoding does not require these image-reader functions or Vulkan extensions. Both Android modes use FFmpeg's JNI codec selection, which filters software-only codecs where Android exposes that flag and excludes known software codec names on older releases. Device metadata is still supplied by the platform; a CPU pixel format alone cannot establish the decoder's implementation. Missing extensions, Java VM/surface support or a hardware codec produce an explicit capability/decoder diagnostic.
 
+## OpenHarmony Vulkan ownership
+
+The sources are in `OpenHarmony/`, which has its own `CMakeLists.txt`. It compiles `Bridge.cpp` and `VulkanPortable.cpp` without changes: `verify-artifacts.py` ties the committed bridges of the other targets to the bytes of their sources. `VulkanPortable.cpp` keeps the initialization hook and passes every `vkCreateDevice` call on to `FfuVulkanVideoCreateDevice`, whose OpenHarmony implementation adds `VK_OHOS_external_memory`, its dependencies and the YCbCr conversion feature. When something is missing or the driver rejects the extended request, the engine gets the device that it asked for. The route then stays off, `ffu_initialization_status` gives the reason (500 extension, 501 YCbCr conversion, 502 device created before the bridge was loaded, 504 extended device rejected), and the player uses OHCodec with CPU upload.
+
+FFmpeg's `h264_ohcodec` and `hevc_ohcodec` decoders render an output buffer when the last reference to its `AVFrame` goes away, and free it without rendering when it carries the discard flag. `ffu_ohos_capture` therefore consumes the buffer of the frame, waits up to 500 ms for its image and then for the producer fence. It runs on the decode worker, never on the render thread. `ffu_ohos_discard` sets the flag for frames that are dropped before presentation. A frame with a second reference fails, because its buffer would be rendered later.
+
+Up to API 13 an acquired image carries no public identity that the decoder side knows as well. Older images leave the queue before each capture, and the newest one that arrives belongs to the frame. The comment in `ffu_ohos_capture` describes the one case in which a frame can briefly show the picture of a dropped one instead of its own.
+
+A captured image keeps its window buffer, its native buffer and its surface alive. Presentation adds a reference that is released only after the Vulkan fence, so the frame, the session and the player may be disposed first. Every held image is missing from the decoder's output buffers; the player queues at most three. `OH_NativeImage` functions are not thread safe and are serialized per session. The availability listener runs on a system thread and only signals a condition variable.
+
+NDK headers describe two handle types for the import, 0x2000 and 0x8000. The bridge asks the driver for both, starts with the one it accepts, and tries the other one once an import fails.
+
+Messages go to the system log with the tag `FFmpegBridge`. They name the load state, the state of each extension, the reason of a rejection and the first image. Nothing is logged per frame. **No device has run this route yet.** Whether the engine loads the bridge before it creates the Vulkan device, and whether the driver accepts the decoder's buffers, can only be seen there.
+
+## C ABI
+
 The bridge's C ABI uses `cdecl`; Unity lifecycle/render callbacks use Unity's own calling convention. Win32 builds expose decorated and undecorated lifecycle aliases. All interface lookups use `GetInterfaceSplit`: `UnityInterfaceGUID` has a non-trivial C++ copy constructor, whose by-value calling convention differs between Win32 MinGW and Unity's MSVC build. Using the otherwise convenient `Get<T>()` can silently return no interface on Win32. iOS uses unique lifecycle symbols and explicit `UnityRegisterPlugin` registration from C# on Unity's initialized main thread, including Unity-as-a-Library. No AppController subclass is injected.
 
 ## Build and native test
@@ -92,6 +109,20 @@ cmake --build Tools~/FFmpeg/.build/bridge --config Release
 ```
 
 Windows produces `FFmpegUnityBridge.dll`; Linux and Android produce `libFFmpegUnityBridge.so`; macOS produces `libFFmpegUnityBridge.dylib`; iOS produces `libFFmpegUnityBridge.a`. Cross builds need matching CMake compiler/toolchain settings. CMake does not download FFmpeg or updated Vulkan headers: use the parent build script's pinned header cache for Windows/Linux/Android; the older bundled headers do not cover the new Vulkan Video codecs. Apple builds do not need Vulkan headers.
+
+OpenHarmony uses the project in `OpenHarmony/` and the Vulkan headers of the NDK, because the pinned ones do not declare `VK_OHOS_external_memory`. The variables are described at the top of its `CMakeLists.txt`; `CMAKE_CXX_FLAGS` and the linker flags are those of the FFmpeg build:
+
+```sh
+cmake -S Tools~/FFmpeg/Native/OpenHarmony -B Tools~/FFmpeg/.build/bridge-ohos \
+  -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+  -DCMAKE_SYSROOT=$OHOS_NDK_HOME/sysroot \
+  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+  -DCMAKE_C_FLAGS="--target=aarch64-linux-ohos -D__MUSL__" \
+  -DCMAKE_CXX_FLAGS="--target=aarch64-linux-ohos -D__MUSL__" \
+  -DFFMPEG_ROOT=/absolute/path/to/ohos-arm64/prefix
+```
+
+It links only symbols that exist at API 13 and depends on `libavutil.so`, `libnative_image.so`, `libnative_buffer.so`, `libnative_window.so`, `libnative_media_core.so`, `libhilog_ndk.z.so` and `libc.so`.
 
 `FFmpegUnityBridgeSmoke.exe` uses the actual Windows D3D11 adapter without launching Unity. It checks NV12 array slice 1 → RGBA pixels, limited-range black/white levels, delayed AVFrame recycling, isolated worker conversion, the 24-slot staging bound/reuse, polling without new submits, source lookup and mapper retirement. `FFmpegD3D12BridgeSmoke.exe` exercises the linked D3D11 staging → pooled D3D12 copy path, actual pixels, cancellation and GPU frame retirement. Exit 77 means the host lacks the necessary device/driver support; it is **not** a passing test. Keep matching FFmpeg DLLs and any toolchain runtime dependencies available beside the test or on `PATH`. These synthetic smoke tests do not validate Unity's shader, Metal, or the actual hardware video codec; those require platform playback tests.
 
@@ -113,6 +144,17 @@ Tools~/FFmpeg/.build/vulkan-tests/FFmpegUnityVulkanNegotiation
 Tools~/FFmpeg/.build/vulkan-tests/FFmpegUnityVulkanCompute
 env -u LD_LIBRARY_PATH python3 Tools~/FFmpeg/Native/tests/LoadLinuxBridge.py \
   Native/Linux/x86_64/libFFmpegUnityBridge.so
+```
+
+`tests/OpenHarmonyBridge.cpp` runs the complete OpenHarmony bridge on a Linux host with clang. Unity, the system libraries and the Vulkan driver are fakes, only `libavutil` is real. It covers device negotiation and every rejection, capture, discard, fences, timeouts, both handle types and the release order of images, sessions and GPU work. It says nothing about the driver or decoder of a device. `FFU_TEST_VERBOSE=1` prints the log lines that a device would write:
+
+```sh
+cmake -S Tools~/FFmpeg/Native/OpenHarmony -B Tools~/FFmpeg/.build/ohos-test \
+  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+  -DFFMPEG_ROOT=/path/to/matching/linux/ffmpeg/prefix \
+  -DFFU_OHOS_NDK_HEADERS=$OHOS_NDK_HOME/sysroot/usr/include
+cmake --build Tools~/FFmpeg/.build/ohos-test
+Tools~/FFmpeg/.build/ohos-test/FFmpegUnityOpenHarmonyBridge
 ```
 
 ### Local validation, 2026-10-03
