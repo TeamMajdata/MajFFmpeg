@@ -124,12 +124,13 @@ FFmpeg.AutoGen 与 `Native/` 的 ABI 绑定（FFmpeg 9.0.1）由本仓库的子�
 
 提取之初这些二进制是普通 Git blob：作为子模块，每个使用方都要下载约 184 MiB 的历史并展开约 295 MB 的全部平台二进制，每次重建原生库又向历史追加一套。上表是那时的数字。
 
-**现状：已改用 Git LFS，对象在 `lfs.ourtaiko.org`。** `Native/` 下的 `dll`、`dylib`、`a`、`so` 在全部历史里重写为 LFS 指针（`.meta` 仍是普通文本），`.lfsconfig` 把端点指到 `https://lfs.ourtaiko.org/api/TeamMajdata/MajFFmpeg`（OurTaiko 自建的 rudolfs，下载匿名，上传需要该服务器上的账号）。
+**现状：已改用 Git LFS，对象在 GitHub。** `Native/` 下的 `dll`、`dylib`、`a`、`so` 在全部历史里重写为 LFS 指针（`.meta` 仍是普通文本）。仓库没有 `.lfsconfig`，端点由远端地址得出；下载匿名，上传需要仓库的写权限。
 
-- Git 历史的 pack 由 183.8 MiB 降到 1.5 MiB；当前一套原生库是 75 个 LFS 文件、约 305 MB，全部历史是 249 个对象、928 MB，都已上传。
+- Git 历史的 pack 由 183.8 MiB 降到 1.5 MiB；改用时一套原生库是 75 个 LFS 文件、约 305 MB，全部历史是 249 个对象、928 MB。
 - 使用方需要安装 git-lfs。只取部分平台用 `git config lfs.fetchexclude "Native/iOS/**,Native/Linux/**"`（或 `lfs.fetchinclude`），被排除的文件保持为指针，应同时用 sparse-checkout 把它们移出工作区，以免 Unity 导入指针文件。
-- 这个服务器由 OurTaiko 维护，不属于 TeamMajdata。仓库转交时把 `.lfsconfig` 删掉或改到自己的端点，再用 `git lfs fetch --all` 与 `git lfs push --all <remote>` 把对象搬过去即可，不需要再重写历史。
-- 向该服务器上传时把 `lfs.transfer.batchSize` 设为 20：默认每批 100 个对象的上传请求在 2026-12-11 实测返回 502，每批 20 个成功；匿名下载（一批 75 个）正常。
+- 2026-12-25 之前对象在 `lfs.ourtaiko.org`（OurTaiko 自建的 rudolfs）。旧提交自带的 `.lfsconfig` 仍指向该服务器；GitHub 上只有切换时的整套原生库和之后新增的对象。该服务器停用前，应先用 `git lfs fetch --all` 与 `git lfs push --all` 把其余历史对象搬到 GitHub，否则旧提交取不到原生库。
+- 已有的检出从旧提交切换过来时，Git LFS 可能仍读取旧的 `.lfsconfig` 而报 404。先用 `GIT_LFS_SKIP_SMUDGE=1 git checkout <提交>` 切换，再执行 `git lfs pull`。
+- GitHub 按所属组织计算 LFS 的存储和下载流量，CI 每次完整拉取约 330 MB。
 
 其余方向仍可叠加或替换（均未实施）：
 
