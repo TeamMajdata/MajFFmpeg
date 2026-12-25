@@ -13,12 +13,13 @@ Tests use temporary synthetic PE headers, manifests and Unity importers. They
 cover Windows x86/x64/ARM64 machine and pointer width, emulated host selection,
 locked FFmpeg revision/ABI and seven-library inventory, platform/CPU import
 settings, paired asset/folder metadata, bridge Preload, Android 16 KiB load
-alignment/congruence, ARM64-only dependency preparation, and stale bridge source detection with LF/CRLF compatibility. Tests and
+alignment/congruence, OpenHarmony SONAME, system dependencies, private C++ runtime
+and recorded API levels, ARM64-only dependency preparation, and stale bridge source detection with LF/CRLF compatibility. Tests and
 platform-irrelevant bridge sources do not force a production library rebuild.
 
 The real artifact audit checks SHA256 and sizes, source and dependency pins,
 licenses, production bridge source fingerprints, native machine/Apple SDK,
-Android 16 KiB load alignment and importer settings. On a matching interpreter
+Android 16 KiB load alignment, OpenHarmony dynamic symbols and importer settings. On a matching interpreter
 architecture it also loads the host libraries and compares their full versions
 with the binding headers, checks decoder/encoder exports, and queries bridge ABI.
 Use `--skip-host-load` for static-only validation. This is not a substitute for

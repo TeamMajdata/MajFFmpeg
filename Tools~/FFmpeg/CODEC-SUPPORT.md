@@ -49,11 +49,12 @@ Windows AMF 使用固定 v1.5.2 头文件，动态加载由已有 AMD 显卡驱�
 | Windows x86、x64、ARM64 | 479 | 上述 464 项 | 无 | D3D11VA、D3D12VA、DXVA2、Vulkan Video |
 | Linux x64 | 479 | 同上 | 无 | VAAPI、Vulkan Video |
 | Android ARMv7、ARM64 | 490 | 同上 | 11 个 MediaCodec 包装器 | MediaCodec、Vulkan Video |
+| OpenHarmony ARM64 | 481 | 同上 | 2 个 OHCodec 包装器 | OHCodec |
 | macOS x64、ARM64 | 494 | 同上 | 15 个 AudioToolbox 包装器 | VideoToolbox |
 | iOS ARM64 | 494 | 同上 | 15 个 AudioToolbox 包装器 | VideoToolbox |
 | iOS 模拟器 ARM64、x64 | 494 | 同上 | 15 个 AudioToolbox 包装器 | VideoToolbox；编译存在不代表模拟器提供硬解 |
 
-这些数量覆盖所有媒体类型，不能称为 479、490 或 494 种视频格式。MediaCodec / AudioToolbox 包装器出现在 `Enabled decoders`，不全在 `Enabled hwaccels` 中。
+这些数量覆盖所有媒体类型，不能称为 479、481、490 或 494 种视频格式。MediaCodec / OHCodec / AudioToolbox 包装器出现在 `Enabled decoders`，不全在 `Enabled hwaccels` 中。
 
 ## 常用视频编码速查
 
@@ -93,6 +94,7 @@ AV1 原生 `av1` 和软件 `libdav1d` 不能互换解释。播放器在软件模
 | VAAPI | Linux x64 | AV1、H.263、H.264、HEVC、MJPEG、MPEG-2 Video、MPEG-4 Part 2、VC-1、VP8、VP9、WMV3 | Linux 平台默认或回退后端 |
 | VideoToolbox | macOS x64/ARM64、iOS device/simulator | AV1、H.263、H.264、HEVC、MPEG-1 Video、MPEG-2 Video、MPEG-4 Part 2、ProRes、ProRes RAW、VP9 | Apple 平台后端；GPU 呈现另受 Metal 桥接限制 |
 | MediaCodec | Android ARMv7/ARM64 | AV1、H.264、HEVC、MPEG-2 Video、MPEG-4 Part 2、VP8、VP9 | Android 平台默认或回退后端，选择对应 `*_mediacodec` |
+| OHCodec | OpenHarmony ARM64 | H.264、HEVC | OpenHarmony 平台硬件后端，选择对应 `*_ohcodec`；其他格式使用软件解码 |
 
 本构建没有 CUDA/NVDEC/CUVID、QSV、VDPAU、AMF 或 V4L2 M2M 解码入口（Windows x86/x64 与 Linux x64 启用 libvpl 仅用于 QSV 编码，`*_qsv` 解码器被显式禁用），也没有 Apple Vulkan Video 后端。这不表示对应厂商 GPU 一定不能使用 D3D11VA、D3D12VA、VAAPI 等已列出的系统接口。
 
@@ -117,6 +119,15 @@ FFmpeg 在 VideoToolbox 的 HEVC、ProRes、ProRes RAW 路径允许系统选择�
 | 音频 | AMR-NB | `amrnb_mediacodec` |
 | 音频 | AMR-WB | `amrwb_mediacodec` |
 | 音频 | MP3 | `mp3_mediacodec` |
+
+### OpenHarmony OHCodec
+
+| 媒体类型 | 编码格式 | decoder 名称 |
+| --- | --- | --- |
+| 视频 | H.264 / AVC | `h264_ohcodec` |
+| 视频 | H.265 / HEVC | `hevc_ohcodec` |
+
+同名的两个编码器用于硬件录制。configure 中的组件名是 `h264_oh` 和 `hevc_oh`。
 
 ### Apple AudioToolbox
 
@@ -160,7 +171,7 @@ Vulkan Video 还要求本项目所需的 Vulkan 版本、逐编码 video decode 
 
 普通硬件偏好可依次尝试原生硬件、平台硬件、硬件解码后 CPU 上传和软件解码。`RequireHardwareDecoding=true` 保留严格 GPU 模式，禁止 CPU 上传和软件回退；设置此选项不会让不支持的设备获得新能力。实际状态应读取 `DecoderType`、`DecoderName`、`DecoderDevice`、`TransferMode` 和 `HardwareFallbackReason`。
 
-实现依据为 [后端选择](../../Runtime/Interop/FFmpegVideoPlayer.Hardware.cs)、[解码器](../../Runtime/Decoding/FFmpegVideoDecoder.cs)、[CPU 转换](../../Runtime/Decoding/VideoFrameConverter.cs) 和各原生桥接：[D3D11](Native/D3D11.cpp)、[D3D12](Native/D3D12.cpp)、[Vulkan Video](Native/VulkanVideoDecode.cpp)、[VAAPI](Native/LinuxVaapi.cpp)、[Metal](Native/Metal.mm)、[Android](Native/AndroidMediaCodec.cpp)。
+实现依据为 [后端选择](../../Runtime/Interop/FFmpegVideoPlayer.Hardware.cs)、[解码器](../../Runtime/Decoding/FFmpegVideoDecoder.cs)、[CPU 转换](../../Runtime/Decoding/VideoFrameConverter.cs) 和各原生桥接：[D3D11](Native/D3D11.cpp)、[D3D12](Native/D3D12.cpp)、[Vulkan Video](Native/VulkanVideoDecode.cpp)、[VAAPI](Native/LinuxVaapi.cpp)、[Metal](Native/Metal.mm)、[Android](Native/AndroidMediaCodec.cpp)、[OpenHarmony](Native/OpenHarmony/OpenHarmonyCodec.cpp)。
 
 ## 当前构建未包含或仅部分支持的格式
 
@@ -698,6 +709,7 @@ Vulkan Video 还要求本项目所需的 Vulkan 版本、逐编码 video decode 
 | Windows | [x86](../../Native/Windows/x86/configure.txt)、[x64](../../Native/Windows/x86_64/configure.txt) |
 | Linux | [x64](../../Native/Linux/x86_64/configure.txt) |
 | Android | [ARMv7](../../Native/Android/armeabi-v7a/configure.txt)、[ARM64](../../Native/Android/arm64-v8a/configure.txt) |
+| OpenHarmony | [ARM64](../../Native/OpenHarmony/arm64-v8a/configure.txt) |
 | macOS | [x64](../../Native/macOS/x86_64/configure.txt)、[ARM64](../../Native/macOS/arm64/configure.txt) |
 | iOS | [device ARM64](../../Native/iOS/configure.txt)；两个 simulator 配置位于本地 `.build/artifacts/ios-simulator-*/configure.txt` |
 

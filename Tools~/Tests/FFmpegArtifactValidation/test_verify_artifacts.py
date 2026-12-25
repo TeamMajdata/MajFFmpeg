@@ -23,7 +23,12 @@ DEPENDENCY_SPEC.loader.exec_module(DEPENDENCIES)
 
 
 def importer_text(platform_key, cpu, editor_os=None, extra='', player_enabled=True):
-    """Create only the importer fields read by the verifier."""
+    """Create only the importer fields read by the verifier; no platform_key means no Player entry."""
+    player = '' if platform_key is None else f"""     {platform_key}:
+       enabled: {1 if player_enabled else 0}
+       settings:
+         CPU: {cpu}
+"""
     return f"""fileFormatVersion: 2
  guid: 0123456789abcdef0123456789abcdef
  PluginImporter:
@@ -38,11 +43,7 @@ def importer_text(platform_key, cpu, editor_os=None, extra='', player_enabled=Tr
          DefaultValueInitialized: true
          CPU: {cpu if editor_os else 'AnyCPU'}
          OS: {editor_os or 'AnyOS'}
-     {platform_key}:
-       enabled: {1 if player_enabled else 0}
-       settings:
-         CPU: {cpu}
- {extra}  userData:
+{player} {extra}  userData:
 """.replace('\n ', '\n')
 
 
@@ -186,6 +187,80 @@ class AndroidAlignmentTests(unittest.TestCase):
             self.verify(address=4096)
 
 
+def openharmony_library(soname='libavutil.so', needed=('libc.so',), exported=('avutil_version',), imported=('memcpy',)):
+    """Create a minimal AArch64 ELF library with a dynamic section and symbol table."""
+    strings, offsets = bytearray(b'\0'), {}
+    for name in (soname, *needed, *exported, *imported):
+        offsets[name] = len(strings)
+        strings += name.encode('ascii') + b'\0'
+    symbols = bytearray(24)
+    for name in (*exported, *imported):
+        symbols += struct.pack('<IBBHQQ', offsets[name], 0x12, 0, int(name in exported), 0, 0)
+    string_at = 64 + 2 * 56
+    symbol_at = string_at + len(strings)
+    dynamic_at = symbol_at + len(symbols)
+    entries = [(14, offsets[soname]), *((1, offsets[name]) for name in needed), (5, string_at), (10, len(strings)), (0, 0)]
+    dynamic = b''.join(struct.pack('<QQ', *entry) for entry in entries)
+    section_at = dynamic_at + len(dynamic)
+    size = section_at + 3 * 64
+    header = struct.pack('<16sHHIQQQIHHHHHH', b'\x7fELF\x02\x01\x01', 3, 183, 1, 0, 64, section_at, 0, 64, 56, 2, 64, 3, 0)
+    segments = struct.pack('<IIQQQQQQ', 1, 5, 0, 0, 0, size, size, 4096)
+    segments += struct.pack('<IIQQQQQQ', 2, 6, dynamic_at, dynamic_at, dynamic_at, len(dynamic), len(dynamic), 8)
+    sections = bytes(64)
+    sections += struct.pack('<IIQQQQIIQQ', 0, 11, 2, symbol_at, symbol_at, len(symbols), 2, 1, 8, 24)
+    sections += struct.pack('<IIQQQQIIQQ', 0, 3, 2, string_at, string_at, len(strings), 0, 0, 1, 0)
+    return header + segments + strings + symbols + dynamic + sections
+
+
+class OpenHarmonyBinaryTests(unittest.TestCase):
+    """A HAP loads unversioned libraries that use only system symbols of the minimum API level."""
+
+    def verify(self, **arguments):
+        """Verify one synthetic library named libavutil.so."""
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / 'libavutil.so'
+            file.write_bytes(openharmony_library(**arguments))
+            VERIFY.verify_binary(file, 'ohos-arm64')
+
+    def verify_symbols(self, recorded, imported, minimum=13):
+        """Compare a build record with the imports of one synthetic library."""
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / 'libavcodec.so').write_bytes(openharmony_library(soname='libavcodec.so', imported=imported))
+            manifest = {'target': 'ohos-arm64', 'files': [{'file': 'libavcodec.so'}],
+                        'openHarmony': {'minimumApi': minimum, 'systemSymbols': recorded}}
+            VERIFY.verify_openharmony_symbols(Path(directory), manifest)
+
+    def test_system_and_ffmpeg_dependencies(self):
+        self.verify(needed=('libswresample.so', 'libnative_media_vdec.so', 'libnative_window.so', 'libc.so'))
+
+    def test_unexpected_dependencies(self):
+        for name in ('libswresample.so.6', 'libvulkan.so', 'liblog.so'):
+            with self.subTest(name=name), self.assertRaisesRegex(AssertionError, 'non-system runtime dependencies'):
+                self.verify(needed=(name,))
+        with self.assertRaisesRegex(AssertionError, 'dynamic C\\+\\+ compiler runtime'):
+            self.verify(needed=('libc++_shared.so',))
+
+    def test_versioned_soname(self):
+        with self.assertRaisesRegex(AssertionError, 'SONAME'):
+            self.verify(soname='libavutil.so.61')
+
+    def test_runtime_symbols_must_stay_private(self):
+        for name in ('_ZNSt4__n112basic_stringE', '__cxa_throw', '_Unwind_Resume'):
+            with self.subTest(name=name), self.assertRaisesRegex(AssertionError, 'exported C\\+\\+ or compiler runtime'):
+                self.verify(exported=(name,))
+        with self.assertRaisesRegex(AssertionError, 'imported C\\+\\+ symbols'):
+            self.verify(imported=('_ZNSt4__n112basic_stringE',))
+
+    def test_recorded_system_symbols(self):
+        self.verify_symbols({'OH_AVFormat_Create': 9}, ('memcpy', 'OH_AVFormat_Create'))
+        with self.assertRaisesRegex(AssertionError, 'newer than the minimum'):
+            self.verify_symbols({'OH_AVFormat_Create': 20}, ('OH_AVFormat_Create',))
+        with self.assertRaisesRegex(AssertionError, 'differ from the imports'):
+            self.verify_symbols({}, ('OH_AVFormat_Create',))
+        with self.assertRaisesRegex(AssertionError, 'unexpected minimum'):
+            self.verify_symbols({}, (), minimum=20)
+
+
 class ImporterTests(unittest.TestCase):
     """A correct binary cannot compensate for a wrong Unity importer architecture."""
 
@@ -254,6 +329,13 @@ class ImporterTests(unittest.TestCase):
         text = importer_text('Win64', 'ARM64').replace('  userData:', extra + '  userData:')
         with self.assertRaisesRegex(AssertionError, 'enabled unrelated platform'):
             self.verify(text)
+
+    def test_openharmony_must_stay_disabled_in_unity(self):
+        """Any other Player would receive libraries that it cannot load."""
+        with self.assertRaisesRegex(AssertionError, 'enabled unrelated platform'):
+            self.verify(importer_text('Android', 'ARM64'), 'ohos-arm64', 'libavutil.so')
+        with self.assertRaisesRegex(AssertionError, 'bridge must preload'):
+            self.verify(importer_text(None, None), 'ohos-arm64', 'libFFmpegUnityBridge.so')
 
     def test_invalid_guid(self):
         text = importer_text('Win64', 'ARM64').replace('0123456789abcdef0123456789abcdef', 'invalid')

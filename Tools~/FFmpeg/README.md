@@ -9,7 +9,7 @@
 `ffmpeg.lock.json` 固定官方 `n9.0.1` 的 commit
 `bf1b838f2ab88b4f8fd83443325c782ea0e0f7fa`。它与项目
 `ThirdParty~/FFmpeg.AutoGen/FFmpeg/include` 中的公开头文件逐文件匹配。
-每次构建都会核对 commit、比较绑定头文件（仅归一化 CRLF；排除构建生成的 `avconfig.h`、`ffversion.h`），再应用仓库中的 [AMF 码率控制检查补丁](patches/amf-rate-control.patch)、[x265 参数检查补丁](patches/x265-parameter-check.patch) 和 [QSV 码率控制检查补丁](patches/qsv-rate-control.patch)。仅按此顺序接受这些补丁（或其前缀）的完整源码差异，拒绝其他 tracked 修改；重复构建会校验已应用补丁而不再次修改。补丁不改变公开绑定头文件或 ABI。
+每次构建都会核对 commit、比较绑定头文件（仅归一化 CRLF；排除构建生成的 `avconfig.h`、`ffversion.h`），再应用仓库中的 [AMF 码率控制检查补丁](patches/amf-rate-control.patch)、[x265 参数检查补丁](patches/x265-parameter-check.patch)、[QSV 码率控制检查补丁](patches/qsv-rate-control.patch) 和 [OHCodec 缓冲区补丁](patches/ohcodec-buffers.patch)。仅按此顺序接受这些补丁（或其前缀）的完整源码差异，拒绝其他 tracked 修改；重复构建会校验已应用补丁而不再次修改。补丁不改变公开绑定头文件或 ABI。
 **不要用 FFmpeg 8.x，也不要只改原生库文件名**。库主版本为 avcodec 63、avdevice 63、avfilter 12、avformat 63、avutil 61、swresample 7、swscale 10。
 
 `dependencies.lock.json` 另外固定 Vulkan-Headers SDK 1.4.328.1（commit `19725e4d48082fe78e26622b15d3080ccd54112b`）及 LLVM-MinGW 20260922 的各主机官方压缩包 SHA256。
@@ -68,6 +68,7 @@ Windows 的已有 WSL Linux 也可运行同一个 `build.sh`。使用 WSL 时使
 | win-arm64 | 支持 | 支持 | 支持 | `aarch64-w64-mingw32` 编译器；固定 llvm-mingw 同时含 ARM64 C/C++、windres 与静态运行库 |
 | linux-x64 | WSL 或交叉工具链 | 本机构建 | 交叉工具链 | glibc x64 sysroot + GCC/Clang |
 | android-armv7、android-arm64 | 支持 | 支持 | 支持 | 对应主机版 Android NDK r27+ |
+| ohos-arm64 | 支持 | 支持 | 支持 | OpenHarmony NDK；其 LLVM 不能在主机运行时另需 LLVM 17+，见 [OpenHarmony](#openharmony) |
 | macos-x64、macos-arm64 | 不支持 | 不支持 | 支持 | Xcode macOS SDK |
 | ios-arm64、ios-simulator-arm64、ios-simulator-x64 | 不支持 | 不支持 | 支持 | Xcode iPhoneOS/Simulator SDK |
 
@@ -82,6 +83,7 @@ Windows 的已有 WSL Linux 也可运行同一个 `build.sh`。使用 WSL 时使
 - `FFMPEG_D3D12_HEADERS`：可选的最小 D3D12 头文件覆盖目录，包含固定 LLVM-MinGW 20260922 压缩包中的 `include/d3d12.h` 和 `include/d3d12video.h`。脚本逐文件核对 lock 中的 SHA256，再交给已有 MinGW GCC 和桥接使用；设置此项会跳过完整 LLVM 工具链下载。不要放入 C 运行库头文件，GCC 仍使用其原配 CRT 与链接库。
 - `ANDROID_NDK_HOME` / `ANDROID_NDK_ROOT`：NDK 根目录；Windows 额外自动查找 Unity Hub 编辑器内置 NDK。
 - `ANDROID_API`：默认 23；ARMv7 使用 softfp/NEON，ARM64 使用 AArch64。链接时指定 16 KiB 最大页大小。
+- `OHOS_NDK_HOME`：OpenHarmony SDK 的 `native` 目录，默认查找 Windows/macOS 上 DevEco Studio 自带的 SDK。`OHOS_LLVM_HOME`：可选的主机 LLVM 根目录，见 [OpenHarmony](#openharmony)。
 - `LINUX_X64_CROSS_PREFIX` 与 `LINUX_X64_SYSROOT`：跨主机构建 Linux glibc x64 时一起设置。
 - `MACOS_MIN`：默认 11.0。`IOS_MIN`：默认 15.0（与当前 Xcode libc++ 最低支持版本一致）。
 
@@ -129,6 +131,7 @@ Linux/Android 默认没有外部 TLS 后端，支持本地文件和 HTTP；HTTPS
 | Linux x64 | 上述 NVENC 与 QSV，以及 `h264_vaapi`、`hevc_vaapi`、`vp9_vaapi`、`av1_vaapi` | 同上 |
 | macOS / iOS | `h264_videotoolbox` | 同上 |
 | Android ARM64 / ARMv7 | `h264_mediacodec`、`hevc_mediacodec`、`vp8_mediacodec`、`vp9_mediacodec`、`mpeg4_mediacodec`、`av1_mediacodec` | 同上 |
+| OpenHarmony ARM64 | `h264_ohcodec`、`hevc_ohcodec` | 同上 |
 
 Android 同时提供六种 MediaCodec 原生编码入口和上述四种软件编码器。MediaCodec 支持哪些格式取决于设备；入口注册成功不代表设备存在对应硬件编码器。原生调用方应通过 Android `MediaCodecList` 查询硬件组件并显式设置 `codec_name`，避免按 MIME 自动选到系统软件实现。`ndk_codec=1` 使用 NDK，`ndk_codec=0` 使用 JNI（须先用 `av_jni_set_java_vm` 初始化）；CPU 输入支持 YUV420P/NV12，Surface 输入需额外的硬件上下文。
 
@@ -138,7 +141,7 @@ MediaCodec 的 `bitrate_mode=cbr/vbr` 与 `AVCodecContext.bit_rate` 是请求值
 
 ### 音频编解码
 
-全部 11 个构建目标使用相同的音频配置：
+全部 12 个构建目标使用相同的音频配置：
 
 | 格式 | encoder | 必需 decoder | 常用输出容器 |
 | --- | --- | --- | --- |
@@ -175,6 +178,7 @@ H.264 CBR 使用等目标/最大 VBV、filler 和 MP4 兼容的 VBR HRD 信令�
 | Windows x86/x64 | `Native/Windows/x86`、`x86_64` |
 | Linux x64 | `Native/Linux/x86_64` |
 | Android ARMv7/ARM64 | `Native/Android/armeabi-v7a`、`arm64-v8a` |
+| OpenHarmony ARM64 | `Native/OpenHarmony/arm64-v8a` |
 | macOS x64/ARM64 | `Native/macOS/x86_64`、`arm64` |
 | iOS device | `Native/iOS` |
 | iOS simulator | `.build/artifacts/ios-simulator-*`（不与 device 同时导入） |
@@ -208,12 +212,39 @@ python -B Tools~/Tests/FFmpegBuildValidation/test_windows_arm64.py
 python Tools~/FFmpeg/verify-artifacts.py --targets win-x86,win-x64,win-arm64 --skip-host-load
 ```
 
+## OpenHarmony
+
+`ohos-arm64`（三元组 `aarch64-linux-ohos`）供团结引擎的 OpenHarmony Player 使用，软件解码、封装、协议、软件编码和音频配置与 Android ARM64 相同。差别如下：
+
+- 硬件编解码使用系统的 OHCodec（`--enable-ohcodec`），提供 `h264_ohcodec`、`hevc_ohcodec` 的解码器和编码器；没有 JNI/MediaCodec。四个组件缺少任何一个，构建都会失败。
+- 不启用 FFmpeg 的 Vulkan Video：引擎的 Player 库没有 `VK_KHR_video_*` 扩展名，无法创建带视频队列的设备。桥接使用 NDK 自带的 Vulkan 头文件，因为只有它声明 `VK_OHOS_external_memory`，所以此目标不使用固定的 Vulkan-Headers。
+- FFmpeg 的 configure 没有 OpenHarmony 系统名。构建使用 `--target-os=android`，只为得到不带版本号的文件名和 SONAME：HAP 只打包 `lib*.so`。
+- C++ 运行库静态链接并隐藏，不依赖 `libc++_shared.so`。
+
+工具链只需要 OpenHarmony SDK 的 `native` 目录：
+
+```bash
+# NDK 自带的 LLVM 能在主机上运行
+export OHOS_NDK_HOME=/path/to/openharmony/native
+# 否则（例如在 WSL 中使用 Windows 版 SDK）另外指定主机 LLVM 17+，其 bin 须包含 clang、clang++、ld.lld 和 llvm-*
+export OHOS_LLVM_HOME=/usr/lib/llvm-18
+bash Tools~/FFmpeg/build.sh --targets ohos-arm64 --jobs 12
+```
+
+使用主机 LLVM 时，编译器内建头文件来自主机，libc++、compiler-rt 和 libunwind 来自 NDK。LLVM 16 及更早版本没有 OpenHarmony 驱动，Android NDK r26 的 clang 17 也不包含它；预检会明确拒绝这些编译器。当前交付的库在 WSL Ubuntu 24.04 中用主机 clang 18 构建；使用 NDK 自带 LLVM 以及 Windows、macOS 主机的配方只有离线测试，尚未实际构建。
+
+最低系统版本为 API 13（HarmonyOS 5.0.1）。stage 时在 NDK 头文件中查找每个导入的 `OH_*` 符号的引入版本，高于 13 或查不到时构建失败；结果记录在两份清单的 `openHarmony` 中，由 `verify-artifacts.py` 与库的实际导入表比较。
+
+Unity 不认识 OpenHarmony 平台名，因此这里的 `.meta` 关闭所有平台。把工程转换为团结工程时，需要在转换后的副本中为 OpenHarmony/ARM64 启用这些库。
+
+[OHCodec 缓冲区补丁](patches/README.md#ohcodec-缓冲区补丁) 对应的能力标记为 `MajdataPlay-OHCodec-Buffers-v1-<补丁 SHA256 前12位>`。其他目标的已交付库不包含 OHCodec，清单中没有此补丁属于正常情况。
+
 ## GPU 桥接
 
 默认同时构建各目标的原生桥接；`Native/Unity` 已附带对应版本的官方 PluginAPI 头文件。
 Windows、Linux、Android 桥接 ABI 4 加入原生 Vulkan Video 解码设备封装，Windows 另外加入原生 D3D12VA 解码帧呈现，并保留 D3D11/VAAPI/MediaCodec 等既有 GPU 互操作路径。Apple ABI 2 保留 VideoToolbox/CoreVideo→Metal。构建脚本获取并校验固定的 Vulkan-Headers，向 CMake 传入 `FFU_VULKAN_HEADERS`，不依赖另装 Vulkan SDK；新的 FFmpeg 产物目录包含 Khronos 署名与 Apache-2.0 许可及其 SHA256。Windows、Linux、Android 桥接的 `.meta` 默认开启 Preload，以便在 Vulkan 设备创建前追加已探测支持的扩展；替换已加载的桥接后需重启 Unity。硬件路径仍要求驱动、设备和解码格式共同支持，实际验证范围见构建记录与播放器测试记录。
 可用 `--unity-plugin-api <Editor/Data/PluginAPI>` / `-UnityPluginApi <path>` 显式选择 SDK。
-桥接在 Windows、Apple、Linux 和 Android 目标上由同一脚本构建并按目标 stage。CMake 与目标编译器/SDK也必须就绪。Android 使用同一 NDK 的 `android.toolchain.cmake`，同步 ABI/API 设置并静态链接 C++ 运行库；Linux 复用选中的宿主或交叉 C/C++ 编译器与 sysroot。各平台可用的 GPU 路径以运行时能力检测和该平台测试结果为准。
+桥接在 Windows、Apple、Linux、Android 和 OpenHarmony 目标上由同一脚本构建并按目标 stage；OpenHarmony 使用 `Native/OpenHarmony` 下独立的 CMake 工程，共用的源文件不作修改。CMake 与目标编译器/SDK也必须就绪。Android 使用同一 NDK 的 `android.toolchain.cmake`，同步 ABI/API 设置并静态链接 C++ 运行库；Linux 复用选中的宿主或交叉 C/C++ 编译器与 sysroot。各平台可用的 GPU 路径以运行时能力检测和该平台测试结果为准。
 Windows 桥接复用 FFmpeg 选中的目标 C/C++ 编译器、archiver、windres 及 PATH：选择 llvm-mingw 时桥接使用相同的 `<triple>-clang/clang++`，选择 MinGW GCC 时使用相同的 `<triple>-gcc/g++`。这在 Windows、Linux 和 macOS 主机上一致；一键脚本不假设已安装 MSVC。
 CMake 默认优先 Ninja；没有 Ninja 时 Windows 使用 `mingw32-make` / `MinGW Makefiles`，Linux/macOS 使用 GNU make / `Unix Makefiles`。可以用 `FFMPEG_BRIDGE_GENERATOR` 显式选择这三种之一。缺少对应生成器工具或 C++ 编译器会在 `--probe` / `-Probe` 阶段给出明确原因。编译器/生成器配置不同会使用独立缓存，避免与旧 MSVC 缓存混用。LLVM-MinGW 的 target-driver 与 ranlib 别名必须保留：不能把 POSIX symlink 解析成宿主 `clang`，也不能用 NTFS 8.3 名替换其可执行文件名。
 如果需要手动使用 MSVC，请按 `Native/` 的独立 CMake 流程构建；一键流程始终跟随 FFmpeg 的 MinGW/LLVM 工具链。
@@ -224,7 +255,7 @@ CMake 默认优先 Ninja；没有 Ninja 时 Windows 使用 `mingw32-make` / `Min
 
 本机实际构建结果见 `BUILD-RESULTS.md`，不要把脚本覆盖的平台矩阵当作全部平台已经真机验证。
 使用项目的 native smoke/decode 测试以及 Unity 的 Mono/IL2CPP Player 验证版本、打开、解码、seek 和退出。
-`python Tools~/FFmpeg/verify-artifacts.py` 可复查所有已 stage 库的 SHA256、PE/ELF/Mach-O 目标架构、Apple device/simulator 平台标记、Android 16 KiB LOAD 对齐、Linux 运行时依赖及许可哈希，以及当前主机的 FFmpeg ABI 加载。新构建的 manifest 记录 `softwareDecoders`；主机可加载的产物另检查 `avcodec_find_decoder_by_name("libdav1d")`，避免缺失 AV1 软件回退的构建误报成功。导出符号检查不等同于实际视频解码验证。
+`python Tools~/FFmpeg/verify-artifacts.py` 可复查所有已 stage 库的 SHA256、PE/ELF/Mach-O 目标架构、Apple device/simulator 平台标记、Android 16 KiB LOAD 对齐、OpenHarmony 的 SONAME、系统库依赖和 API 版本、Linux 运行时依赖及许可哈希，以及当前主机的 FFmpeg ABI 加载。新构建的 manifest 记录 `softwareDecoders`；主机可加载的产物另检查 `avcodec_find_decoder_by_name("libdav1d")`，避免缺失 AV1 软件回退的构建误报成功。导出符号检查不等同于实际视频解码验证。
 包含 `recordingProfile` 的主机产物还检查 `avcodec_find_encoder_by_name()` 和 `av_guess_format()`，防止缺少编码器或封装器；该检查不打开实际设备，也不证明某 GPU 的 CBR/VBR、最大码率或录制集成通过。
 2026-10-05 的隔离 Windows x64 录制构建已通过。独立验证以真实编码文件重新解码，验证 MPEG-4 软件 CBR/VBR、帧顺序/方向，以及 Radeon RX 580 2048SP 的 H.264 AMF CBR/VBR；200,000 bit/s CBR 目标分别测得软件 MPEG-4 199,976 bit/s、AMF H.264 200,000 bit/s。该记录属于原生编码/解码与托管会话验证；Unity Camera、其他平台和其他硬件后端的结果应分别参考 [录制验证记录](../Tests/FFmpegValidation/RESULTS.md)，不能由此推断通过。
 Linux stage 会附带 `libva.so.2`、`libva-drm.so.2`、`libdrm.so.2` 和对应许可，避免软件播放也因缺少这些直接依赖而无法加载 FFmpeg。厂商 GPU 驱动仍由目标系统提供。使用自定义 sysroot 时，开发文件和运行时库应属于同一套版本；许可默认从 sysroot 的发行版文档查找，也可通过 `FFMPEG_LINUX_RUNTIME_LICENSE_DIR` 提供 `libva.copyright`、`libva-drm.copyright`、`libdrm.copyright`。

@@ -24,3 +24,30 @@ Get-FileHash -Algorithm SHA256 Tools~/FFmpeg/patches/amf-rate-control.patch
 ```
 
 重建后使用隔离 `.NET 9` 录制验证的 `--encode-hardware` 模式检查实际 H.264 AMF 的 CBR/VBR 打开、码率、像素、PTS 与排空；应同时检查 native 版本标记。`--encode-unchecked-amf` 使用没有此检查标记的旧 AMF 构建，验证拒绝旧实现的诊断、不替换请求格式及不生成/覆盖输出。仅编译不代表驱动上的 GetProperty 或编码已经通过；HEVC、AV1 仍需具备对应格式编码能力的设备单独验证。
+
+# OHCodec 缓冲区补丁
+
+`ohcodec-buffers.patch` 只适用于同一固定 commit，并在前三个补丁之后应用。补丁只修改内部 `libavcodec/ohcodec.h`、`ohdec.c`、`ohenc.c`，这些文件仅在 `--enable-ohcodec` 时编译，因此不影响其他平台。补丁修正以下缺陷：
+
+解码器：
+
+- 帧可以比一次 flush 或 stop 存活得更久，而此时系统会重新使用输出缓冲区序号。原代码在释放旧帧时会归还属于新画面的缓冲区。补丁为每次 flush/stop 记录代数，过期的帧不再归还缓冲区。
+- 大于一个输入缓冲区的 packet 被分段送入时，非末段缺少 `AVCODEC_BUFFER_FLAGS_INCOMPLETE_FRAME`。
+- flush 没有丢弃尚未送完的 packet，seek 后会继续送入旧数据。
+- flush 或重新启动失败时忽略错误，此后 `receive_frame` 会一直等待。补丁改为返回解码错误。
+- 没有 PTS 的 packet 使用 DTS；没有时间戳或有效时间基时不再换算。
+
+编码器：
+
+- 成功配置后没有释放 `OH_AVFormat`。
+- 向输入缓冲区写入图像时，假定行跨度等于宽度，也不检查容量。补丁从 `OH_VideoEncoder_GetInputDescription` 读取一次跨度和高度，取不到时使用宽高；图像大于缓冲区时记录两者大小并返回错误，`size` 填写图像的实际大小。
+- 时间戳使用编码器不会设置的 `pkt_timebase` 换算，默认值会让所有 PTS 变成 0。补丁改用 `time_base`。
+
+在未修改的固定源码上检查适用性：
+
+```powershell
+$ohcodecPatch = (Resolve-Path Tools~/FFmpeg/patches/ohcodec-buffers.patch).Path
+git -C Tools~/FFmpeg/.build/source -c core.autocrlf=input apply --check $ohcodecPatch
+```
+
+以上依据源码与系统头文件核对，编译通过不代表设备上的编解码已经通过；需要在真机上验证播放、seek、退出和录制。

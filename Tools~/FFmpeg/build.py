@@ -29,7 +29,7 @@ _dependency_spec = importlib.util.spec_from_file_location('ffmpeg_build_dependen
 DEPENDENCIES = importlib.util.module_from_spec(_dependency_spec)
 _dependency_spec.loader.exec_module(DEPENDENCIES)
 TARGETS = ['win-x86', 'win-x64', 'win-arm64', 'linux-x64', 'android-armv7', 'android-arm64',
-           'macos-x64', 'macos-arm64', 'ios-arm64', 'ios-simulator-arm64', 'ios-simulator-x64']
+           'ohos-arm64', 'macos-x64', 'macos-arm64', 'ios-arm64', 'ios-simulator-arm64', 'ios-simulator-x64']
 HOST = platform.system()
 # FFmpeg architecture, compiler triple, Unity platform, importer CPU, editor OS.
 WINDOWS_TARGETS = {
@@ -42,6 +42,10 @@ EDITOR_ONLY_TARGETS = {'macos-x64'}
 AMF_RATE_CONTROL_PATCH = HERE / 'patches/amf-rate-control.patch'
 X265_PARAMETER_CHECK_PATCH = HERE / 'patches/x265-parameter-check.patch'
 QSV_RATE_CONTROL_PATCH = HERE / 'patches/qsv-rate-control.patch'
+OHCODEC_BUFFER_PATCH = HERE / 'patches/ohcodec-buffers.patch'
+OHOS_TRIPLE = 'aarch64-linux-ohos'
+# HarmonyOS 5.0.1; no staged library may import a system symbol that a later API level introduced.
+OHOS_MINIMUM_API = 13
 # Intel QSV encoders load the GPU runtime through the static Intel VPL dispatcher.
 QSV_TARGETS = {'win-x86', 'win-x64', 'linux-x64'}
 # Intel GPUs already decode through D3D11VA/VAAPI with native texture paths.
@@ -62,6 +66,7 @@ def write_text_atomic(path, contents):
 def destination_for(target):
     locations = {'win-x86':'Windows/x86', 'win-x64':'Windows/x86_64', 'win-arm64':'Windows/arm64', 'linux-x64':'Linux/x86_64',
                  'android-armv7':'Android/armeabi-v7a', 'android-arm64':'Android/arm64-v8a',
+                 'ohos-arm64':'OpenHarmony/arm64-v8a',
                  'macos-x64':'macOS/x86_64', 'macos-arm64':'macOS/arm64', 'ios-arm64':'iOS'}
     return OUTPUT / locations[target] if target in locations else CACHE / 'artifacts' / target
 
@@ -130,6 +135,65 @@ def find_ndk():
     compiler = 'clang.exe' if HOST == 'Windows' else 'clang'
     return next((p for p in candidates if (p / 'source.properties').exists()
                  and (p / 'toolchains/llvm/prebuilt' / host_tag / 'bin' / compiler).exists()), None)
+
+def find_ohos_ndk():
+    """Locate the `native` directory of an OpenHarmony SDK or a DevEco Studio installation."""
+    override = os.environ.get('OHOS_NDK_HOME')
+    candidates = [Path(override)] if override else [
+        Path('C:/Program Files/Huawei/DevEco Studio/sdk/default/openharmony/native'),
+        Path('/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/native')]
+    return next((p.absolute() for p in candidates if (p / 'oh-uni-package.json').is_file()), None)
+
+def ohos_tools(path=posix):
+    """Select the OpenHarmony compiler and the flags that make it use the NDK's target runtimes.
+
+    The NDK's LLVM needs only the target and sysroot. OHOS_LLVM_HOME names another LLVM for hosts
+    on which the NDK's LLVM cannot run; that compiler must be told where the target's
+    compiler-rt, libunwind and libc++ are, because it searches beside its own executable.
+    `path` spells directories for the consumer: posix for configure, short_path for CMake.
+    """
+    ndk = find_ohos_ndk()
+    if not ndk:
+        raise RuntimeError('OpenHarmony NDK missing; set OHOS_NDK_HOME to the native directory of the SDK')
+    foreign = bool(os.environ.get('OHOS_LLVM_HOME'))
+    llvm = Path(os.environ['OHOS_LLVM_HOME']).absolute() if foreign else ndk / 'llvm'
+    compiler = llvm / 'bin' / ('clang.exe' if HOST == 'Windows' else 'clang')
+    if not compiler.is_file():
+        raise RuntimeError(f'{compiler} is missing; set OHOS_LLVM_HOME to an LLVM that runs on this host (bin with clang, ld.lld and llvm-*)')
+    if '#define __OHOS__ 1' not in command([compiler, '--target=' + OHOS_TRIPLE, '-dM', '-E', '-x', 'c', os.devnull]):
+        raise RuntimeError(f'{compiler} does not support the OpenHarmony target; use LLVM 17 or newer')
+    runtime = ndk / 'llvm/lib' / OHOS_TRIPLE
+    version = command([compiler, '--version']).splitlines()[0]
+    # The headers check __MUSL__, which only the NDK's CMake toolchain file defines.
+    flags, cxx_flags, resource = ['--target=' + OHOS_TRIPLE, '-D__MUSL__'], [], None
+    if foreign:
+        builtins = ohos_runtime_objects(ndk)[-1]
+        identity = hashlib.sha256(version.encode() + builtins.read_bytes()).hexdigest()[:12]
+        resource = CACHE / 'compiler-runtimes/ohos-arm64' / identity
+        flags += ['-resource-dir=' + path(resource), '-Wno-availability']
+        cxx_flags += ['-stdlib++-isystem', path(ndk / 'llvm/include/libcxx-ohos/include/c++/v1')]
+    return {'ndk': ndk, 'bin': compiler.parent, 'compiler': compiler, 'version': version, 'runtime': runtime,
+            'resource': resource, 'flags': flags, 'cxxFlags': cxx_flags, 'ldflags': ['-L' + path(runtime)]}
+
+def ohos_runtime_objects(ndk):
+    """Return the C start files and compiler-rt builtins of the NDK's own clang."""
+    directory = next(iter(sorted(ndk.glob('llvm/lib/clang/*/lib/' + OHOS_TRIPLE), reverse=True)), None)
+    files = [directory / name for name in ('clang_rt.crtbegin.o', 'clang_rt.crtend.o', 'libclang_rt.builtins.a')] if directory else []
+    if not files or not all(file.is_file() for file in files):
+        raise RuntimeError('OpenHarmony NDK lacks the compiler-rt files for ' + OHOS_TRIPLE + ': ' + str(ndk))
+    return files
+
+def prepare_ohos_resource_directory():
+    """Pair a host compiler's builtin headers with the NDK's compiler-rt, without changing either installation."""
+    tools = ohos_tools()
+    if tools['resource'] is None:
+        return
+    headers = Path(command([tools['compiler'], '-print-resource-dir'])) / 'include'
+    shutil.copytree(headers, tools['resource'] / 'include', dirs_exist_ok=True)
+    libraries = tools['resource'] / 'lib' / OHOS_TRIPLE
+    libraries.mkdir(parents=True, exist_ok=True)
+    for file in ohos_runtime_objects(tools['ndk']):
+        shutil.copy2(file, libraries / file.name)
 
 def toolchain(target):
     """Return configure options + POSIX PATH additions, or a concrete skip reason."""
@@ -201,6 +265,22 @@ def toolchain(target):
                  '--extra-ldflags=-Wl,-z,max-page-size=16384']
         if not arm64:
             args += ['--cpu=armv7-a', '--extra-cflags=-march=armv7-a -mfloat-abi=softfp -mfpu=neon']
+    elif target == 'ohos-arm64':
+        try:
+            tools = ohos_tools()
+        except RuntimeError as error:
+            return None, str(error)
+        paths.append(tools['bin'])
+        # FFmpeg has no OpenHarmony OS name. Its android entry selects what a HAP needs as well:
+        # unversioned library names and SONAMEs. Android APIs are probed separately and are not found.
+        # Vulkan stays disabled: Tuanjie creates its device without the video extensions, so
+        # FFmpeg could never decode on it.
+        args += ['--target-os=android', '--enable-cross-compile', '--arch=aarch64',
+                 '--cc=' + join_flags(['clang'] + tools['flags']),
+                 '--cxx=' + join_flags(['clang++'] + tools['flags'] + tools['cxxFlags']),
+                 '--ar=llvm-ar', '--ranlib=llvm-ranlib', '--nm=llvm-nm', '--strip=llvm-strip',
+                 '--sysroot=' + posix(tools['ndk'] / 'sysroot'), '--enable-ohcodec',
+                 '--extra-ldflags=' + join_flags(tools['ldflags'])]
     elif target.startswith(('macos-', 'ios-')):
         if HOST != 'Darwin' or not shutil.which('xcrun'):
             return None, 'Apple SDK and Xcode on macOS required; no redistribution of Apple SDKs'
@@ -237,11 +317,14 @@ def reviewed_source_patches():
     """Record the wrapper checks without changing the public FFmpeg ABI."""
     x265_digest = hashlib.sha256(X265_PARAMETER_CHECK_PATCH.read_bytes()).hexdigest()
     qsv_digest = hashlib.sha256(QSV_RATE_CONTROL_PATCH.read_bytes()).hexdigest()
+    ohcodec_digest = hashlib.sha256(OHCODEC_BUFFER_PATCH.read_bytes()).hexdigest()
     return [amf_rate_control_patch(),
             {'file': X265_PARAMETER_CHECK_PATCH.relative_to(HERE).as_posix(), 'sha256': x265_digest,
              'versionMarker': 'MajdataPlay-X265-Params-v1-' + x265_digest[:12]},
             {'file': QSV_RATE_CONTROL_PATCH.relative_to(HERE).as_posix(), 'sha256': qsv_digest,
-             'versionMarker': 'MajdataPlay-QSV-RC-v1-' + qsv_digest[:12]}]
+             'versionMarker': 'MajdataPlay-QSV-RC-v1-' + qsv_digest[:12]},
+            {'file': OHCODEC_BUFFER_PATCH.relative_to(HERE).as_posix(), 'sha256': ohcodec_digest,
+             'versionMarker': 'MajdataPlay-OHCodec-Buffers-v1-' + ohcodec_digest[:12]}]
 
 def source_git(*args, environment=None, quiet=False):
     """Run Git against the cache without shell interpolation or changing its real index."""
@@ -523,9 +606,12 @@ def encoder_cmake_settings(target, tools):
 
 
 def x265_runtime_libraries(target, tools):
-    """Link C++ statically on Windows/Android/Linux and use the Apple system runtime."""
+    """Link C++ statically on Windows/Android/OpenHarmony/Linux and use the Apple system runtime."""
     if target.startswith(('macos-', 'ios-')):
         return ['-lc++', '-lm']
+    if target.startswith('ohos-'):
+        # Unlike Android, this NDK keeps libc++ apart from the sysroot's static libc.
+        return ['-L' + posix(ohos_tools()['runtime']), '-l:libc++_static.a', '-l:libc++abi.a', '-l:libunwind.a', '-lm']
     def archive(name):
         file = subprocess.check_output(tools['cxx'] + ['-print-file-name=' + name],
                                        env=tools['environment'], text=True).strip()
@@ -677,8 +763,8 @@ def build_software_encoders(target, specific, paths, jobs, bash, dav1d_config):
                                 '-DCMAKE_HAVE_PTHREAD_CREATE=0', '-DTHREADS_HAVE_PTHREAD_ARG=0',
                                 '-DCMAKE_USE_PTHREADS_INIT=0', '-DCMAKE_THREAD_LIBS_INIT=',
                                 '-DCMAKE_USE_WIN32_THREADS_INIT=1']
-                elif target.startswith('android-'):
-                    # Bionic provides the worker pthread API inside libc. It omits
+                elif target.startswith(('android-', 'ohos-')):
+                    # Both C libraries contain the worker pthread API. They omit
                     # pthread_cancel, so FindThreads' broad libc test fails, while a
                     # static library probe falsely reports a separate libpthreads.
                     options += ['-DCMAKE_HAVE_LIBC_PTHREAD=1', '-DCMAKE_HAVE_PTHREADS_CREATE=0',
@@ -737,7 +823,7 @@ def build_software_encoders(target, specific, paths, jobs, bash, dav1d_config):
     if target.startswith('win-'):
         # FFmpeg's generated .def explicitly selects its public PE exports.
         configure += ['--extra-ldflags=-Wl,--exclude-all-symbols']
-    elif target.startswith(('linux-', 'android-')):
+    elif target.startswith(('linux-', 'android-', 'ohos-')):
         configure += ['--extra-ldflags=-Wl,--exclude-libs,ALL']
     if target.startswith(('win-', 'linux-')):
         configure += ['--extra-ldflags=-static-libstdc++']
@@ -910,11 +996,20 @@ def write_meta(file, target):
         platform_name, cpu, editor_os = 'Android', ('ARM64' if target.endswith('arm64') else 'ARMv7'), ''
     elif target.startswith('macos-'):
         platform_name, cpu, editor_os = 'OSXUniversal', ('ARM64' if target.endswith('arm64') else 'x86_64'), 'OSX'
+    elif target.startswith('ohos-'):
+        # Unity rejects the platform name OpenHarmony, which only Tuanjie knows. Every platform
+        # stays disabled here; the Tuanjie project conversion enables these libraries in its copy.
+        platform_name, cpu, editor_os = None, None, ''
     else:
         platform_name, cpu, editor_os = 'iOS', 'AnyCPU', ''
     # Without DefaultValueInitialized, Unity can replace Editor enablement on import.
     # Version 3 importers: Unity ignores a version 2 OSXUniversal entry (its enabled flag
     # and CPU alike), so both macOS architectures would be copied to one player path and collide.
+    player = '' if platform_name is None else f'''    {platform_name}:
+      enabled: {0 if target in EDITOR_ONLY_TARGETS else 1}
+      settings:
+        CPU: {cpu}
+'''
     write_text_atomic(meta, f'''fileFormatVersion: 2
 guid: {guid}
 PluginImporter:
@@ -937,11 +1032,7 @@ PluginImporter:
         CPU: {cpu if editor_os else 'AnyCPU'}
         DefaultValueInitialized: true
         OS: {editor_os or 'AnyOS'}
-    {platform_name}:
-      enabled: {0 if target in EDITOR_ONLY_TARGETS else 1}
-      settings:
-        CPU: {cpu}
-  userData:
+{player}  userData:
   assetBundleName:
   assetBundleVariant:
 ''')
@@ -1020,7 +1111,7 @@ def stage(target, prefix, config, logs, dav1d_prefix, source_patches, software_b
     for library, major in LOCK['abi'].items():
         if target.startswith('win-'):
             name, origin = f'{library}-{major}.dll', prefix / 'bin'
-        elif target.startswith('android-'):
+        elif target.startswith(('android-', 'ohos-')):
             name, origin = f'lib{library}.so', prefix / 'lib'
         elif target.startswith('macos-'):
             name, origin = f'lib{library}.{major}.dylib', prefix / 'lib'
@@ -1063,8 +1154,9 @@ def stage(target, prefix, config, logs, dav1d_prefix, source_patches, software_b
               'buildDependencyLicenses': stage_dav1d_license(destination) + stage_software_encoder_licenses(destination) +
                                          stage_audio_codec_licenses(destination) +
                                          stage_compiler_runtime_licenses(destination, target, software_build)}
-    if target.startswith(('win-', 'linux-', 'android-')):
+    if target.startswith(('win-', 'linux-', 'android-', 'ohos-')):
         report['verifiedHardwareBackends'] = verify_hardware_configuration(target, logs)
+    if target.startswith(('win-', 'linux-', 'android-')):
         report['buildDependencyLicenses'] += stage_build_dependency_licenses(destination)
         if target.startswith(('win-', 'linux-')) and target != 'win-arm64':
             report['buildDependencyLicenses'] += stage_nvcodec_license(destination)
@@ -1076,6 +1168,8 @@ def stage(target, prefix, config, logs, dav1d_prefix, source_patches, software_b
         if target.startswith('win-') and os.environ.get('FFMPEG_D3D12_HEADERS'):
             report['d3d12HeaderOverlay'] = {'directory': str(DEPENDENCIES.verify_d3d12_overlay()),
                                           'files': DEPENDENCIES.LOCK['d3d12HeaderOverlay']['files']}
+    if target.startswith('ohos-'):
+        report['openHarmony'] = ohos_provenance([destination / item['file'] for item in produced])
     if target == 'linux-x64':
         report['postProcessing'] = 'patchelf --set-rpath $ORIGIN (verified by --print-rpath)'
         stage_linux_dependencies(destination)
@@ -1083,6 +1177,30 @@ def stage(target, prefix, config, logs, dav1d_prefix, source_patches, software_b
     write_text_atomic(destination / 'configure.txt', (logs / 'configure.log').read_text(encoding='utf-8', errors='replace'))
     write_stage_metadata(destination)
     return report
+
+
+def ohos_provenance(libraries):
+    """Record the SDK and the API level of every imported system symbol; reject one newer than the supported OS."""
+    tools = ohos_tools()
+    package = json.loads((tools['ndk'] / 'oh-uni-package.json').read_text(encoding='utf-8'))
+    imported = set()
+    for library in libraries:
+        listing = command([tools['bin'] / 'llvm-nm', '--dynamic', '--undefined-only', '--format=just-symbols', library])
+        imported.update(line.split('@')[0] for line in listing.splitlines() if line)
+    introduced = {}
+    for header in (tools['ndk'] / 'sysroot/usr/include').rglob('*.h'):
+        # Declarations carry availability(ohos, introduced=N) in recent SDKs and "@since N" in all of them.
+        for comment, declaration in re.findall(r'/\*\*((?:(?!\*/).)*)\*/([^;{]*);', header.read_text(encoding='utf-8', errors='replace'), re.DOTALL):
+            since = re.search(r'introduced=(\d+)', declaration) or re.search(r'@since\s+(\d+)', comment)
+            name = re.search(r'\b(OH_\w+)\s*(?:\(|__attribute__|$)', declaration.strip())
+            if since and name and name.group(1) in imported:
+                introduced[name.group(1)] = int(since.group(1))
+    unknown = sorted(name for name in imported if name.startswith('OH_') and name not in introduced)
+    newer = sorted(f'{name} (API {level})' for name, level in introduced.items() if level > OHOS_MINIMUM_API)
+    if unknown or newer:
+        raise RuntimeError(f'Imported OpenHarmony symbols are not available at API {OHOS_MINIMUM_API}: ' + ', '.join(newer + unknown))
+    return {'sdkVersion': package['version'], 'sdkApi': int(package['apiVersion']), 'compiler': tools['version'],
+            'minimumApi': OHOS_MINIMUM_API, 'systemSymbols': dict(sorted(introduced.items()))}
 
 
 def write_license_meta(file, importer='TextScriptImporter'):
@@ -1214,6 +1332,9 @@ def stage_compiler_runtime_licenses(destination, target, software_build):
         notices = [ndk / 'toolchains/llvm/prebuilt' / prebuilt / 'NOTICE',
                    ndk / 'toolchains/llvm/prebuilt' / prebuilt / 'sysroot/NOTICE']
         license_name = 'Apache-2.0 WITH LLVM-exception and Android NDK runtime notices'
+    elif target.startswith('ohos-'):
+        notices = [find_ohos_ndk() / 'llvm/NOTICE']
+        license_name = 'Apache-2.0 WITH LLVM-exception and OpenHarmony NDK runtime notices'
     elif any(item['file'] == 'libstdc++.a' for item in archives):
         package = 'gcc-mingw-w64-base' if target.startswith('win-') else 'libstdc++6'
         candidates = ([override / 'GNU-runtime.copyright'] if override else []) + [Path('/usr/share/doc') / package / 'copyright']
@@ -1290,8 +1411,11 @@ def stage_build_dependency_licenses(destination):
 
 
 def verify_hardware_configuration(target, work):
-    """Reject successful configure runs that silently omitted requested video decoders."""
-    required = ['VULKAN', 'H264_VULKAN_HWACCEL', 'HEVC_VULKAN_HWACCEL', 'AV1_VULKAN_HWACCEL', 'VP9_VULKAN_HWACCEL']
+    """Reject successful configure runs that silently omitted requested video codecs."""
+    if target.startswith('ohos-'):
+        required = ['OHCODEC', 'H264_OH_DECODER', 'HEVC_OH_DECODER', 'H264_OH_ENCODER', 'HEVC_OH_ENCODER']
+    else:
+        required = ['VULKAN', 'H264_VULKAN_HWACCEL', 'HEVC_VULKAN_HWACCEL', 'AV1_VULKAN_HWACCEL', 'VP9_VULKAN_HWACCEL']
     if target.startswith('win-'):
         required += ['D3D12VA', 'H264_D3D12VA_HWACCEL', 'HEVC_D3D12VA_HWACCEL', 'AV1_D3D12VA_HWACCEL', 'VP9_D3D12VA_HWACCEL']
     if target == 'win-arm64':
@@ -1397,6 +1521,8 @@ def recording_configuration(target):
     elif target.startswith('android-'):
         encoders += ['h264_mediacodec', 'hevc_mediacodec', 'vp8_mediacodec',
                      'vp9_mediacodec', 'mpeg4_mediacodec', 'av1_mediacodec']
+    elif target.startswith('ohos-'):
+        encoders += ['h264_oh', 'hevc_oh']
     muxers = ['mov', 'mp4', 'matroska', 'webm', 'avi', 'adts', 'latm', 'ogg', 'opus', 'mp3', 'wav']
     return encoders, muxers
 
@@ -1410,7 +1536,8 @@ def verify_recording_configuration(target, work):
     missing = [name for name in required if not re.search(r'^#define CONFIG_' + name + r' 1$', configuration, re.MULTILINE)]
     if missing:
         raise RuntimeError('Requested recording component was disabled: ' + ', '.join(missing))
-    native_names = {'libvpx_vp9': 'libvpx-vp9', 'libaom_av1': 'libaom-av1'}
+    native_names = {'libvpx_vp9': 'libvpx-vp9', 'libaom_av1': 'libaom-av1',
+                    'h264_oh': 'h264_ohcodec', 'hevc_oh': 'hevc_ohcodec'}
     return {'encoders': [native_names.get(name, name) for name in encoders], 'muxers': muxers,
             'audioDecoders': audio_decoders()}
 
@@ -1457,6 +1584,8 @@ def main():
         return 1 if options.require_all and results else 0
     if available:
         source_patches = verify_source()
+    if any(target.startswith('ohos-') for target, _ in available):
+        prepare_ohos_resource_directory()
     for target, (specific, paths) in available:
         work = CACHE / target
         prefix = CACHE / 'install' / target
@@ -1518,7 +1647,7 @@ def main():
             shell(bash, setup + 'bash ' + shlex.quote(posix(SOURCE / 'configure')) + ' ' + shlex.join(config), work, work / 'configure.log')
             verify_software_configuration(work)
             recording_profile = verify_recording_configuration(target, work)
-            if target.startswith(('win-', 'linux-', 'android-')):
+            if target.startswith(('win-', 'linux-', 'android-', 'ohos-')):
                 verify_hardware_configuration(target, work)
             shell(bash, setup + shlex.quote(make) + f' -j{max(1, options.jobs)}', work, work / 'build.log')
             shell(bash, setup + shlex.quote(make) + ' install', work, work / 'install.log')
@@ -1532,7 +1661,7 @@ def main():
                           'recordingProfile': recording_profile}
             if libvpl_build:
                 provenance['qsvDispatcherBuild'] = libvpl_build['provenance']
-            if target.startswith(('win-', 'linux-', 'android-')):
+            if target.startswith(('win-', 'linux-', 'android-', 'ohos-')):
                 provenance['verifiedHardwareBackends'] = verify_hardware_configuration(target, work)
             # Keep the build evidence beside the usable prefix even when a loaded Unity DLL prevents staging.
             write_text_atomic(prefix / 'build-provenance.json', json.dumps(provenance, indent=2) + '\n')
@@ -1551,7 +1680,7 @@ def main():
 
 def bridge_plan(target, prefix, options, selected=None):
     """Resolve the same target compiler used for FFmpeg without configuring or building anything."""
-    if not target.startswith(('win-', 'macos-', 'ios-', 'linux-', 'android-')):
+    if not target.startswith(('win-', 'macos-', 'ios-', 'linux-', 'android-', 'ohos-')):
         return None
     if selected is None:
         selected, reason = toolchain(target)
@@ -1567,7 +1696,8 @@ def bridge_plan(target, prefix, options, selected=None):
             raise RuntimeError(f'Bridge requires executable {name} for {target}; check the selected FFmpeg toolchain PATH')
         # LLVM-MinGW target drivers select their ABI from argv[0]; resolving a
         # Linux/macOS symlink to clang would silently select the host target.
-        path = Path(result).absolute() if target.startswith('win-') else Path(result).resolve()
+        # Resolving llvm-ranlib would likewise run llvm-ar instead.
+        path = Path(result).absolute() if target.startswith(('win-', 'ohos-')) else Path(result).resolve()
         return str(path).replace('\\', '/')
 
     cmake = executable('cmake')
@@ -1599,6 +1729,22 @@ def bridge_plan(target, prefix, options, selected=None):
             # CMake may shorten clang++.exe to an 8.3 filename without "++".
             # Keep the C++ linker driver mode independent of argv[0].
             settings += ['-DCMAKE_CXX_FLAGS=--driver-mode=g++']
+    elif target.startswith('ohos-'):
+        # The NDK's CMake toolchain file accepts only its own LLVM and requires a CMake that knows
+        # the OHOS platform. Describe the same target explicitly.
+        tools = ohos_tools(short_path)
+        settings += ['-DCMAKE_SYSTEM_NAME=Linux', '-DCMAKE_SYSTEM_PROCESSOR=aarch64',
+                     '-DCMAKE_C_COMPILER=' + executable('clang'), '-DCMAKE_CXX_COMPILER=' + executable('clang++'),
+                     '-DCMAKE_AR=' + executable('llvm-ar'), '-DCMAKE_RANLIB=' + executable('llvm-ranlib'),
+                     '-DCMAKE_SYSROOT=' + short_path(tools['ndk'] / 'sysroot'),
+                     '-DCMAKE_C_FLAGS=' + join_flags(tools['flags']),
+                     '-DCMAKE_CXX_FLAGS=' + join_flags(tools['flags'] + tools['cxxFlags']),
+                     # CMake's compiler check links a program, which needs the same runtimes.
+                     '-DCMAKE_EXE_LINKER_FLAGS=' + join_flags(tools['ldflags']),
+                     '-DCMAKE_SHARED_LINKER_FLAGS=' + join_flags(tools['ldflags'] + [
+                         '-fuse-ld=lld', '-static-libstdc++', '-Wl,--exclude-libs,ALL', '-Wl,--no-undefined']),
+                     '-DAVUTIL_INCLUDE_DIR=' + str(prefix / 'include'),
+                     '-DAVUTIL_LIBRARY=' + str(prefix / 'lib/libavutil.so')]
     elif target.startswith('linux-'):
         flags = dict(arg[2:].split('=', 1) for arg in specific if arg.startswith('--') and '=' in arg)
         cross = flags.get('cross-prefix', '')
@@ -1631,7 +1777,9 @@ def bridge_plan(target, prefix, options, selected=None):
         'd3d12Headers': os.environ.get('FFMPEG_D3D12_HEADERS') if target.startswith('win-') else None},
         sort_keys=True).encode()).hexdigest()[:12]
     build = CACHE / ('bridge-' + target + '-' + identity)
-    args = [cmake, '-S', str(HERE / 'Native'), '-B', str(build),
+    # OpenHarmony has a CMake project of its own, which compiles the shared sources unchanged.
+    source = HERE / 'Native/OpenHarmony' if target.startswith('ohos-') else HERE / 'Native'
+    args = [cmake, '-S', str(source), '-B', str(build),
             '-DCMAKE_BUILD_TYPE=Release', '-DFFMPEG_ROOT=' + str(prefix)]
     if target.startswith(('win-', 'linux-', 'android-')):
         args += ['-DFFU_VULKAN_HEADERS=' + str(DEPENDENCIES.vulkan_headers())]
@@ -1678,10 +1826,13 @@ def build_bridge(target, prefix, options, selected=None):
     sources_lf = {source.relative_to(HERE / 'Native').as_posix():
                   hashlib.sha256(source.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
                   for source in source_files}
-    write_text_atomic(destination / 'bridge-manifest.json', json.dumps({'target':target,
+    report = {'target':target,
         'bridgeAbi': 2 if target.startswith(('macos-', 'ios-')) else 4, 'host':platform.platform(),
         'builtUtc':datetime.datetime.now(datetime.timezone.utc).isoformat(), 'cmake':args, 'files':files,
-        'sourceSha256':sources, 'sourceSha256Lf':sources_lf}, indent=2) + '\n')
+        'sourceSha256':sources, 'sourceSha256Lf':sources_lf}
+    if target.startswith('ohos-'):
+        report['openHarmony'] = ohos_provenance([destination / item['file'] for item in files])
+    write_text_atomic(destination / 'bridge-manifest.json', json.dumps(report, indent=2) + '\n')
     write_stage_metadata(destination)
 
 if __name__ == '__main__':

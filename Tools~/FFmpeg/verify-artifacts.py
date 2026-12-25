@@ -20,6 +20,8 @@ TARGET_IMPORTERS = {
     'linux-x64': ('Linux64', 'x86_64', 'Linux'),
     'android-arm64': ('Android', 'ARM64', None),
     'android-armv7': ('Android', 'ARMv7', None),
+    # Unity does not know the platform; the Tuanjie project conversion enables these libraries.
+    'ohos-arm64': (None, None, None),
     'macos-x64': ('OSXUniversal', 'x86_64', 'OSX'),
     'macos-arm64': ('OSXUniversal', 'ARM64', 'OSX'),
     'ios-arm64': ('iOS', 'AnyCPU', None),
@@ -32,8 +34,14 @@ PATCH_MARKERS = {
     'patches/amf-rate-control.patch': 'MajdataPlay-AMF-RC-v1-',
     'patches/x265-parameter-check.patch': 'MajdataPlay-X265-Params-v1-',
     'patches/qsv-rate-control.patch': 'MajdataPlay-QSV-RC-v1-',
+    'patches/ohcodec-buffers.patch': 'MajdataPlay-OHCodec-Buffers-v1-',
 }
 QSV_DECODERS = ['av1_qsv', 'h264_qsv', 'hevc_qsv', 'mjpeg_qsv', 'mpeg2_qsv', 'vc1_qsv', 'vp8_qsv', 'vp9_qsv', 'vvc_qsv']
+# HarmonyOS 5.0.1. The listed system libraries exist since that version or longer.
+OPENHARMONY_MINIMUM_API = 13
+OPENHARMONY_SYSTEM_LIBRARIES = {'libc.so', 'libnative_media_vdec.so', 'libnative_media_venc.so', 'libnative_media_codecbase.so',
+                                'libnative_media_core.so', 'libnative_window.so', 'libnative_image.so', 'libnative_buffer.so',
+                                'libhilog_ndk.z.so'}
 SOFTWARE_ENCODERS = {'x264': 'libx264', 'x265': 'libx265', 'libvpx': 'libvpx-vp9', 'libaom': 'libaom-av1'}
 
 def host_target(system, machine, pointer_bytes, python_platform):
@@ -63,7 +71,7 @@ def verify_source_lock(manifest):
     for name, major in lock['abi'].items():
         if target.startswith('win-'):
             filename = f'{name}-{major}.dll'
-        elif target.startswith('android-'):
+        elif target.startswith(('android-', 'ohos-')):
             filename = f'lib{name}.so'
         elif target.startswith('linux-'):
             filename = f'lib{name}.so.{major}'
@@ -97,10 +105,11 @@ def verify_importer(file, target):
         settings[key] = values
     platform_key, cpu, editor_os = expected
     assert settings.get('Any', {}).get('enabled') == '0', (meta, 'Any platform must be disabled')
-    player = settings.get(platform_key, {})
-    assert player.get('CPU') == cpu, (meta, 'wrong Player platform/CPU', platform_key, cpu)
-    player_enabled = '0' if target in EDITOR_ONLY_TARGETS else '1'
-    assert player.get('enabled') == player_enabled, (meta, 'wrong Player enablement', platform_key)
+    if platform_key is not None:
+        player = settings.get(platform_key, {})
+        assert player.get('CPU') == cpu, (meta, 'wrong Player platform/CPU', platform_key, cpu)
+        player_enabled = '0' if target in EDITOR_ONLY_TARGETS else '1'
+        assert player.get('enabled') == player_enabled, (meta, 'wrong Player enablement', platform_key)
     editor = settings.get('Editor', {})
     assert editor.get('enabled') == ('1' if editor_os else '0'), (meta, 'wrong Editor enablement')
     if target == 'win-arm64':
@@ -139,6 +148,13 @@ def verify_asset_pairs(directory, target):
 
 def bridge_source_inputs(target):
     """Return production inputs for the selected CMake platform; exclude tests and documentation."""
+    if target.startswith('ohos-'):
+        # A CMake project of its own compiles two shared sources. The Vulkan headers come from the
+        # OpenHarmony SDK, because the pinned ones do not declare the platform extensions.
+        directory = ROOT / 'Tools~/FFmpeg/Native/OpenHarmony'
+        own = {'OpenHarmony/' + path.name for path in directory.iterdir() if path.suffix in ('.cpp', '.h', '.txt')}
+        return own | {'Bridge.cpp', 'Bridge.h', 'VulkanPortable.cpp', 'VulkanPortable.h', 'VulkanVideoDecode.h', 'VideoConvertSpirv.h',
+                      'Unity/IUnityInterface.h', 'Unity/IUnityGraphics.h', 'Unity/IUnityGraphicsVulkan.h'}
     files = {'CMakeLists.txt', 'Bridge.cpp', 'Bridge.h', 'Unity/IUnityInterface.h', 'Unity/IUnityGraphics.h'}
     if target.startswith('win-'):
         files.update(('D3D11.cpp', 'D3D12.cpp', 'D3D12.h', 'WglInterop.cpp', 'WglInterop.h',
@@ -225,13 +241,15 @@ def verify_binary(path, target):
         imports = pe_import_names(data, path)
         compiler_dlls = [name for name in imports if re.fullmatch(r'lib(?:stdc\+\+|gcc_s_[a-z0-9_]+|winpthread|c\+\+(?:abi)?)(?:-[0-9]+)?\.dll', name, re.IGNORECASE)]
         assert not compiler_dlls, (path, 'unexpected dynamic compiler runtime dependencies', compiler_dlls)
-    elif target.startswith(('linux-', 'android-')):
+    elif target.startswith(('linux-', 'android-', 'ohos-')):
         assert data[:4] == b'\x7fELF' and data[5] == 1, path
-        expected = {'linux-x64':(2,62),'android-arm64':(2,183),'android-armv7':(1,40)}[target]
+        expected = {'linux-x64':(2,62),'android-arm64':(2,183),'android-armv7':(1,40),'ohos-arm64':(2,183)}[target]
         assert (data[4],struct.unpack_from('<H',data,18)[0]) == expected, path
         dependencies = elf_needed_names(data, path)
         compiler_runtimes = [name for name in dependencies if re.fullmatch(r'lib(?:stdc\+\+|c\+\+(?:_shared|abi)?|unwind)\.so(?:\.[0-9.]+)?', name)]
         assert not compiler_runtimes, (path, 'unexpected dynamic C++ compiler runtime dependencies', compiler_runtimes)
+        if target.startswith('ohos-'):
+            verify_openharmony_binary(data, path, dependencies)
         if target.startswith('android-'):
             # Android delivers static C++/unwind archives. Every remaining
             # dependency must be an NDK system library or a shipped FFmpeg SO.
@@ -278,6 +296,39 @@ def verify_binary(path, target):
             verify_macho(data, target, path)
 
 
+def verify_openharmony_binary(data, path, dependencies):
+    """Check what the OpenHarmony loader needs: names a HAP can pack, system libraries, and a private C++ runtime."""
+    # A HAP packs only lib*.so, so a versioned SONAME or dependency would not be found.
+    assert elf_dynamic_strings(data, path, 14) == [path.name], (path, 'SONAME must equal the unversioned file name')
+    unexpected = [name for name in dependencies if name not in OPENHARMONY_SYSTEM_LIBRARIES
+                  and not re.fullmatch(r'lib(?:avcodec|avdevice|avfilter|avformat|avutil|swresample|swscale)\.so', name)]
+    assert not unexpected, (path, 'unexpected OpenHarmony non-system runtime dependencies', unexpected)
+    exported, imported = elf_dynamic_symbols(data, path)
+    # The engine loads libc++_shared.so; symbols of a second copy could be bound across the two.
+    runtime = [name for name in exported if re.match(r'_Z|__cxa_|__gxx_|_Unwind_|__emutls', name)]
+    assert not runtime, (path, 'exported C++ or compiler runtime symbols', runtime[:5])
+    mangled = [name for name in imported if name.startswith('_Z')]
+    assert not mangled, (path, 'imported C++ symbols', mangled[:5])
+
+
+def verify_openharmony_symbols(directory, manifest):
+    """Compare the imported system symbols with the API levels that the build read from the SDK headers."""
+    target = manifest['target']
+    if not target.startswith('ohos-'):
+        return
+    record = manifest['openHarmony']
+    assert record['minimumApi'] == OPENHARMONY_MINIMUM_API, (target, 'unexpected minimum API level')
+    newer = {name: level for name, level in record['systemSymbols'].items() if level > OPENHARMONY_MINIMUM_API}
+    assert not newer, (target, 'system symbols newer than the minimum API level', newer)
+    imported = set()
+    for item in manifest['files']:
+        file = directory / item['file']
+        imported.update(name for name in elf_dynamic_symbols(file.read_bytes(), file)[1] if name.startswith('OH_'))
+    assert imported == set(record['systemSymbols']), (target, 'recorded system symbols differ from the imports',
+                                                      sorted(imported ^ set(record['systemSymbols'])))
+    print(f'PASS {target}: {len(imported)} OpenHarmony system symbols available at API {OPENHARMONY_MINIMUM_API}')
+
+
 def pe_import_names(data, path):
     """Read imported DLL names directly without resolving dependencies from the host PATH."""
     pe = struct.unpack_from('<I', data, 0x3c)[0]
@@ -312,8 +363,35 @@ def pe_import_names(data, path):
         descriptor += 20
 
 
+def elf_dynamic_symbols(data, path):
+    """Return the exported and imported dynamic symbol names of a 64-bit ELF library."""
+    section_offset = struct.unpack_from('<Q', data, 40)[0]
+    section_size, section_count = struct.unpack_from('<HH', data, 58)
+    def section(index):
+        header = section_offset + index * section_size
+        kind = struct.unpack_from('<I', data, header + 4)[0]
+        offset, size = struct.unpack_from('<QQ', data, header + 24)
+        return kind, offset, size, struct.unpack_from('<I', data, header + 40)[0]
+    table = next((item for item in map(section, range(section_count)) if item[0] == 11), None) # SHT_DYNSYM
+    assert table is not None, (path, 'missing dynamic symbol table')
+    _, offset, size, link = table
+    strings = section(link)[1]
+    exported, imported = [], []
+    for entry in range(offset + 24, offset + size, 24):
+        name, info, _, defined = struct.unpack_from('<IBBH', data, entry)
+        if name and info >> 4: # Skip local symbols.
+            start = strings + name
+            (exported if defined else imported).append(data[start:data.index(b'\0', start)].decode('ascii'))
+    return exported, imported
+
+
 def elf_needed_names(data, path):
-    """Read DT_NEEDED from either ELF class without executing foreign architecture code."""
+    """Read the DT_NEEDED library names."""
+    return elf_dynamic_strings(data, path, 1)
+
+
+def elf_dynamic_strings(data, path, wanted):
+    """Read one kind of dynamic string from either ELF class without executing foreign architecture code."""
     is_64 = data[4] == 2
     phoff = struct.unpack_from('<Q' if is_64 else '<I', data, 32 if is_64 else 28)[0]
     phsize, phnum = struct.unpack_from('<HH', data, 54 if is_64 else 42)
@@ -337,7 +415,7 @@ def elf_needed_names(data, path):
         tag, value = struct.unpack_from('<QQ' if is_64 else '<II', data, offset)
         if tag == 0:
             break
-        if tag == 1:
+        if tag == wanted:
             names.append(value)
         elif tag == 5:
             string_table = value
@@ -441,6 +519,8 @@ def verify_source_patches(directory, manifest):
         assert 'patches/x265-parameter-check.patch' in identities, (target, 'checked x265 source patch provenance missing')
     if any(encoder.endswith('_qsv') for encoder in encoders):
         assert 'patches/qsv-rate-control.patch' in identities, (target, 'checked QSV source patch provenance missing')
+    if any(encoder.endswith('_ohcodec') for encoder in encoders):
+        assert 'patches/ohcodec-buffers.patch' in identities, (target, 'checked OHCodec source patch provenance missing')
 
 
 def verify_qsv_dispatcher(directory, manifest):
@@ -488,6 +568,11 @@ def verify_software_encoder_provenance(directory, manifest):
         configured = {name for option in manifest['configure'] if option.startswith('--enable-encoder=')
                       for name in option.split('=', 1)[1].split(',')}
         assert hardware <= configured, (target, 'Android MediaCodec encoders were not requested')
+    if target.startswith('ohos-'):
+        assert {'h264_ohcodec', 'hevc_ohcodec'} <= set(encoders), (target, 'incomplete OpenHarmony hardware recording profile')
+        backends = {'OHCODEC', 'H264_OH_DECODER', 'HEVC_OH_DECODER', 'H264_OH_ENCODER', 'HEVC_OH_ENCODER'}
+        assert backends <= set(manifest['verifiedHardwareBackends']), (target, 'incomplete OpenHarmony hardware codecs')
+        assert '--enable-ohcodec' in manifest['configure'], (target, 'OpenHarmony hardware codecs were not requested')
     for option in ['--enable-gpl', '--enable-libx264', '--enable-libx265', '--enable-libvpx', '--enable-libaom']:
         assert option in manifest['configure'], (target, option, 'software encoder configure flag missing')
     licenses = {item['file']: item for item in manifest.get('buildDependencyLicenses', [])}
@@ -509,7 +594,7 @@ def verify_software_encoder_provenance(directory, manifest):
         if 'simulator' not in target:
             assert Path(str(file) + '.meta').is_file(), file
     assert builds['x265'].get('cxxRuntimeLink'), (target, 'x265 C++ runtime link recipe missing')
-    if target.startswith(('win-', 'linux-', 'android-')):
+    if target.startswith(('win-', 'linux-', 'android-', 'ohos-')):
         runtime = licenses.get('compiler-runtime.LICENSE.txt')
         assert runtime and runtime.get('runtimeArchives') and runtime.get('sourceNotices'), (target, 'static compiler runtime attribution missing')
         runtime_file = directory / runtime['file']
@@ -637,6 +722,7 @@ def main():
             verify_qsv_dispatcher(directory, manifest)
             verify_software_encoder_provenance(directory, manifest)
             verify_audio_codec_provenance(directory, manifest)
+            verify_openharmony_symbols(directory, manifest)
             for item in manifest.get('buildDependencyLicenses', []):
                 license_file = directory / item['file']
                 assert hashlib.sha256(license_file.read_bytes()).hexdigest() == item['sha256'], license_file
@@ -708,6 +794,9 @@ def main():
                     assert file.stat().st_size == item['bytes'], file
                 verify_binary(file, target)
                 verify_importer(file, target)
+            verify_openharmony_symbols(directory, manifest)
+            for item in items:
+                file = directory / item['file']
                 if target == HOST_TARGET and not options.skip_host_load:
                     library = ctypes.CDLL(str(file))
                     library.ffu_abi_version.restype = ctypes.c_int

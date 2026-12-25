@@ -1,4 +1,4 @@
-# Windows ARM64 FFmpeg build regression tests
+# FFmpeg build regression tests
 
 Run from the repository root with Python 3.10 or newer:
 
@@ -6,9 +6,10 @@ Run from the repository root with Python 3.10 or newer:
 python -B Tools~/Tests/FFmpegBuildValidation/test_windows_arm64.py
 python -B Tools~/Tests/FFmpegBuildValidation/test_audio_codecs.py
 python -B Tools~/Tests/FFmpegBuildValidation/test_qsv.py
+python -B Tools~/Tests/FFmpegBuildValidation/test_openharmony.py
 ```
 
-The offline suite imports the production build recipe and uses inert compiler files
+The Windows ARM64 suite imports the production build recipe and uses inert compiler files
 and narrow subprocess substitutes. It checks the Windows AArch64 target drivers,
 Direct3D/Vulkan selection, absence of NVENC/AMF, dav1d machine file, all four static
 software encoder recipes, target-specific C++ runtimes, target strip/import-library tools, PE/ELF export controls, LLVM driver alias/NTFS path
@@ -17,7 +18,7 @@ bridge source hashes including `.def` link inputs. It does not compile or downlo
 dependencies, load an ARM64 DLL, or demonstrate runtime decoding/GPU integration.
 
 The audio suite requires AAC/Opus/MP3 and all 31 portable PCM encoder/decoder
-pairs on all 11 targets, rejects silently disabled components, verifies release
+pairs on all 12 targets, rejects silently disabled components, verifies release
 archive extraction boundaries and source tampering/additions, and rejects old
 artifacts without audio dependency evidence. It also keeps Android C++ runtime
 search paths isolated from the NDK's static Bionic libc/libm. Real waveform tests are documented
@@ -29,6 +30,12 @@ QSV decoders, static PIC VPL dispatcher configuration and C++ link closure, and
 pinned dispatcher/license provenance. It does not create an Intel GPU session.
 Linux loader and decoder integration checks are described in
 `Tools~/Tests/FFmpegValidation/README.md`.
+
+The OpenHarmony suite checks toolchain selection with the SDK's own LLVM and with a
+host LLVM, the explanation given for unusable toolchains, the OHCodec recipe without
+JNI or Vulkan, the four mandatory hardware codecs, the static C++ runtime, the bridge
+CMake settings, the API level check of imported system symbols, and import metadata
+that leaves every Unity platform disabled. It needs no SDK and runs nothing on a device.
 
 Verify real staged outputs separately with:
 

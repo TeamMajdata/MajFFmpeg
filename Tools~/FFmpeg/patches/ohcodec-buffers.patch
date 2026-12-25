@@ -1,0 +1,337 @@
+diff --git a/libavcodec/ohcodec.h b/libavcodec/ohcodec.h
+--- a/libavcodec/ohcodec.h
++++ b/libavcodec/ohcodec.h
+@@ -26,6 +26,8 @@
+ #include <multimedia/player_framework/native_averrors.h>
+ #include <multimedia/player_framework/native_avformat.h>
+ 
++#include "libavutil/avutil.h"
++#include "libavutil/mathematics.h"
+ #include "libavutil/pixfmt.h"
+ 
+ #include "codec_id.h"
+@@ -37,6 +39,17 @@ typedef struct OHBufferQueueItem {
+ 
+ int ff_oh_err_to_ff_err(OH_AVErrCode err);
+ 
++/**
++ * Convert a timestamp, keeping an unknown one. Without a valid time base the
++ * value passes through unchanged.
++ */
++static inline int64_t ff_oh_rescale_ts(int64_t ts, AVRational from, AVRational to)
++{
++    if (ts == AV_NOPTS_VALUE || from.num <= 0 || to.num <= 0)
++        return ts;
++    return av_rescale_q(ts, from, to);
++}
++
+ static inline const char *ff_oh_mime(enum AVCodecID codec_id, void *log)
+ {
+     switch (codec_id) {
+diff --git a/libavcodec/ohdec.c b/libavcodec/ohdec.c
+--- a/libavcodec/ohdec.c
++++ b/libavcodec/ohdec.c
+@@ -39,6 +39,16 @@
+ #include "ohcodec.h"
+ #include "pthread_internal.h"
+ 
++typedef struct OHCodecDecoderRef {
++    OH_AVCodec *dec;
++    /* Flush and stop invalidate the indexes of all buffers that the decoder
++     * reported before, and it reuses them afterwards. The mutex makes a frame
++     * release either happen before such a call or notice the new generation.
++     */
++    AVMutex mutex;
++    unsigned generation;
++} OHCodecDecoderRef;
++
+ typedef struct OHCodecDecContext {
+     AVClass *avclass;
+     OH_AVCodec *dec;
+@@ -46,7 +56,7 @@ typedef struct OHCodecDecContext {
+      * dec. dec will be destroyed only after oh_decode_close and all hardware
+      * frames have been released.
+      */
+-    OH_AVCodec **dec_ref;
++    OHCodecDecoderRef *dec_ref;
+ 
+     AVMutex input_mutex;
+     AVCond input_cond;
+@@ -82,13 +92,13 @@ DEFINE_OFFSET_ARRAY(OHCodecDecContext, mutex_cond, mutex_cond_cnt,
+ typedef struct OHCodecBuffer {
+     uint32_t index;
+     OH_AVBuffer *buffer;
+-    OH_AVCodec **dec_ref;  ///< RefStruct reference
++    OHCodecDecoderRef *dec_ref;  ///< RefStruct reference
++    unsigned generation;
+ } OHCodecBuffer;
+ 
+-static void oh_decode_release(AVRefStructOpaque unused, void *obj)
++static void oh_decode_destroy(OH_AVCodec *dec)
+ {
+-    OH_AVCodec **decp = obj;
+-    OH_AVErrCode err = OH_VideoDecoder_Destroy(*decp);
++    OH_AVErrCode err = OH_VideoDecoder_Destroy(dec);
+     if (err == AV_ERR_OK)
+         av_log(NULL, AV_LOG_DEBUG, "Destroy decoder success\n");
+     else
+@@ -96,6 +106,14 @@ static void oh_decode_release(AVRefStructOpaque unused, void *obj)
+                err, av_err2str(ff_oh_err_to_ff_err(err)));
+ }
+ 
++static void oh_decode_release(AVRefStructOpaque unused, void *obj)
++{
++    OHCodecDecoderRef *ref = obj;
++
++    oh_decode_destroy(ref->dec);
++    ff_mutex_destroy(&ref->mutex);
++}
++
+ static int oh_decode_create(OHCodecDecContext *s, AVCodecContext *avctx)
+ {
+     const char *name = s->name;
+@@ -132,11 +150,12 @@ static int oh_decode_create(OHCodecDecContext *s, AVCodecContext *avctx)
+ 
+     s->dec_ref = av_refstruct_alloc_ext(sizeof(*s->dec_ref), 0, NULL, oh_decode_release);
+     if (!s->dec_ref) {
+-        oh_decode_release((AVRefStructOpaque){.nc = NULL }, &s->dec);
++        oh_decode_destroy(s->dec);
+         s->dec = NULL;
+         return AVERROR(ENOMEM);
+     }
+-    *s->dec_ref = s->dec;
++    s->dec_ref->dec = s->dec;
++    ff_mutex_init(&s->dec_ref->mutex, NULL);
+ 
+     return 0;
+ }
+@@ -406,9 +425,12 @@ static av_cold int oh_decode_close(AVCodecContext *avctx)
+ 
+     if (s->dec) {
+         /* Stop but don't destroy dec directly, to keep hardware frames on
+-         * the fly valid.
++         * the fly valid. Their buffers return to the decoder here.
+          */
++        ff_mutex_lock(&s->dec_ref->mutex);
++        s->dec_ref->generation++;
+         OH_AVErrCode err = OH_VideoDecoder_Stop(s->dec);
++        ff_mutex_unlock(&s->dec_ref->mutex);
+         if (err == AV_ERR_OK)
+             av_log(avctx, AV_LOG_DEBUG, "Stop decoder success\n");
+         else
+@@ -436,8 +458,10 @@ static void oh_buffer_release(void *opaque, uint8_t *data)
+ 
+     OHCodecBuffer *buffer = opaque;
+ 
+-    if (buffer->buffer) {
+-        OH_AVCodec *dec = *buffer->dec_ref;
++    ff_mutex_lock(&buffer->dec_ref->mutex);
++    // After a flush or stop, the index and the OH_AVBuffer are no longer ours
++    if (buffer->buffer && buffer->generation == buffer->dec_ref->generation) {
++        OH_AVCodec *dec = buffer->dec_ref->dec;
+         OH_AVCodecBufferAttr attr;
+         OH_AVErrCode err = OH_AVBuffer_GetBufferAttr(buffer->buffer, &attr);
+         if (err == AV_ERR_OK && !(attr.flags & AVCODEC_BUFFER_FLAGS_DISCARD))
+@@ -445,6 +469,7 @@ static void oh_buffer_release(void *opaque, uint8_t *data)
+         else
+             OH_VideoDecoder_FreeOutputBuffer(dec, buffer->index);
+     }
++    ff_mutex_unlock(&buffer->dec_ref->mutex);
+ 
+     av_refstruct_unref(&buffer->dec_ref);
+     av_free(buffer);
+@@ -468,6 +493,8 @@ static int oh_decode_wrap_hw_buffer(AVCodecContext *avctx, AVFrame *frame,
+         return AVERROR(ENOMEM);
+ 
+     buffer->dec_ref = av_refstruct_ref(s->dec_ref);
++    // Only this thread flushes, so reading the generation needs no lock
++    buffer->generation = s->dec_ref->generation;
+ 
+     buffer->index = output->index;
+     buffer->buffer = output->buffer;
+@@ -480,7 +507,7 @@ static int oh_decode_wrap_hw_buffer(AVCodecContext *avctx, AVFrame *frame,
+     }
+     // Point to OH_AVBuffer
+     frame->data[3] = frame->buf[0]->data;
+-    frame->pts = av_rescale_q(attr->pts, AV_TIME_BASE_Q, avctx->pkt_timebase);
++    frame->pts = ff_oh_rescale_ts(attr->pts, AV_TIME_BASE_Q, avctx->pkt_timebase);
+     frame->pkt_dts = AV_NOPTS_VALUE;
+ 
+     return 0;
+@@ -499,7 +526,7 @@ static int oh_decode_wrap_sw_buffer(AVCodecContext *avctx, AVFrame *frame,
+     if (ret < 0)
+         return ret;
+ 
+-    frame->pts = av_rescale_q(attr->pts, AV_TIME_BASE_Q, avctx->pkt_timebase);
++    frame->pts = ff_oh_rescale_ts(attr->pts, AV_TIME_BASE_Q, avctx->pkt_timebase);
+     frame->pkt_dts = AV_NOPTS_VALUE;
+ 
+     uint8_t *p = OH_AVBuffer_GetAddr(output->buffer);
+@@ -601,13 +628,17 @@ static int oh_decode_send_pkt(AVCodecContext *avctx, OHBufferQueueItem *input)
+     n = FFMIN(s->pkt.size, n);
+     memcpy(p, s->pkt.data, n);
+ 
++    int64_t pts = s->pkt.pts != AV_NOPTS_VALUE ? s->pkt.pts : s->pkt.dts;
++    uint32_t flags = (s->pkt.flags & AV_PKT_FLAG_KEY)
++                     ? AVCODEC_BUFFER_FLAGS_SYNC_FRAME : 0;
++    if (n < s->pkt.size)
++        flags |= AVCODEC_BUFFER_FLAGS_INCOMPLETE_FRAME;
++
+     OH_AVCodecBufferAttr attr = {
+             .size = n,
+             .offset = 0,
+-            .pts = av_rescale_q(s->pkt.pts, avctx->pkt_timebase,
+-                                AV_TIME_BASE_Q),
+-            .flags = (s->pkt.flags & AV_PKT_FLAG_KEY)
+-                     ? AVCODEC_BUFFER_FLAGS_SYNC_FRAME : 0,
++            .pts = ff_oh_rescale_ts(pts, avctx->pkt_timebase, AV_TIME_BASE_Q),
++            .flags = flags,
+     };
+ 
+     err = OH_AVBuffer_SetBufferAttr(input->buffer, &attr);
+@@ -695,7 +726,13 @@ static void oh_decode_flush(AVCodecContext *avctx)
+ {
+     OHCodecDecContext *s = avctx->priv_data;
+ 
+-    OH_VideoDecoder_Flush(s->dec);
++    ff_mutex_lock(&s->dec_ref->mutex);
++    s->dec_ref->generation++;
++    OH_AVErrCode err = OH_VideoDecoder_Flush(s->dec);
++    ff_mutex_unlock(&s->dec_ref->mutex);
++
++    // The rest of a packet that did not fit into one input buffer
++    av_packet_unref(&s->pkt);
+ 
+     ff_mutex_lock(&s->input_mutex);
+     ff_mutex_lock(&s->output_mutex);
+@@ -706,7 +743,13 @@ static void oh_decode_flush(AVCodecContext *avctx)
+     ff_mutex_unlock(&s->output_mutex);
+     ff_mutex_unlock(&s->input_mutex);
+ 
+-    OH_VideoDecoder_Start(s->dec);
++    if (err == AV_ERR_OK)
++        err = OH_VideoDecoder_Start(s->dec);
++    // Without buffer callbacks the next receive call would wait forever
++    if (err != AV_ERR_OK) {
++        av_log(avctx, AV_LOG_ERROR, "Flush failed, %d\n", err);
++        oh_decode_on_err(s->dec, err, avctx);
++    }
+ }
+ 
+ static const AVCodecHWConfigInternal *const oh_hw_configs[] = {
+diff --git a/libavcodec/ohenc.c b/libavcodec/ohenc.c
+--- a/libavcodec/ohenc.c
++++ b/libavcodec/ohenc.c
+@@ -57,7 +57,7 @@ typedef struct OHCodecEncContext {
+     int encode_status;
+     bool eof_sent;
+ 
+-    bool got_stream_info;
++    bool got_input_layout;
+     int stride;
+     int slice_height;
+ 
+@@ -206,7 +206,7 @@ static int oh_encode_set_format(OHCodecEncContext *s, AVCodecContext *avctx)
+         dev->native_window = s->native_window;
+     }
+ 
+-    return 0;
++    ret = 0;
+ out:
+     OH_AVFormat_Destroy(format);
+     return ret;
+@@ -232,15 +232,34 @@ static void oh_encode_on_err(OH_AVCodec *codec, int32_t err, void *userdata)
+ static void oh_encode_on_stream_changed(OH_AVCodec *codec, OH_AVFormat *format,
+                                         void *userdata)
+ {
+-    AVCodecContext *avctx = userdata;
++    // Describes the encoded stream, not the layout of the input buffers
++}
++
++static int oh_encode_get_input_layout(AVCodecContext *avctx)
++{
+     OHCodecEncContext *s = avctx->priv_data;
++    OH_AVFormat *format = OH_VideoEncoder_GetInputDescription(s->enc);
++
++    if (!format) {
++        av_log(avctx, AV_LOG_ERROR, "GetInputDescription failed\n");
++        return AVERROR_EXTERNAL;
++    }
+ 
+     if (!OH_AVFormat_GetIntValue(format, OH_MD_KEY_VIDEO_STRIDE, &s->stride))
+         s->stride = avctx->width;
+     if (!OH_AVFormat_GetIntValue(format, OH_MD_KEY_VIDEO_SLICE_HEIGHT, &s->slice_height))
+         s->slice_height = avctx->height;
++    OH_AVFormat_Destroy(format);
+ 
+-    s->got_stream_info = true;
++    if (s->stride < avctx->width || s->slice_height < avctx->height) {
++        av_log(avctx, AV_LOG_ERROR,
++               "Input buffer stride (%d) or slice height (%d) is invalid\n",
++               s->stride, s->slice_height);
++        return AVERROR_EXTERNAL;
++    }
++
++    s->got_input_layout = true;
++    return 0;
+ }
+ 
+ static void oh_encode_on_need_input(OH_AVCodec *codec, uint32_t index,
+@@ -442,7 +461,7 @@ static int oh_encode_output_packet(AVCodecContext *avctx, AVPacket *pkt,
+         memcpy(pkt->data, s->extradata, extradata_size);
+ 
+     memcpy(pkt->data + extradata_size, p + attr.offset, attr.size);
+-    pkt->pts = av_rescale_q(attr.pts, AV_TIME_BASE_Q, avctx->time_base);
++    pkt->pts = ff_oh_rescale_ts(attr.pts, AV_TIME_BASE_Q, avctx->time_base);
+     if (attr.flags & AVCODEC_BUFFER_FLAGS_SYNC_FRAME)
+         pkt->flags |= AV_PKT_FLAG_KEY;
+     ret = 0;
+@@ -475,21 +494,10 @@ static int oh_encode_send_sw_frame(AVCodecContext *avctx, OHBufferQueueItem *inp
+     OH_AVErrCode err;
+     int ret;
+ 
+-    if (!s->got_stream_info) {
+-        // This shouldn't happen, add a warning message.
+-        av_log(avctx, AV_LOG_WARNING,
+-               "decoder didn't notify stream info, try get format explicitly\n");
+-
+-        OH_AVFormat *format = OH_VideoEncoder_GetOutputDescription(s->enc);
+-        if (!format) {
+-            av_log(avctx, AV_LOG_ERROR, "GetOutputDescription failed\n");
+-            return AVERROR_EXTERNAL;
+-        }
+-
+-        oh_encode_on_stream_changed(s->enc, format, avctx);
+-        OH_AVFormat_Destroy(format);
+-        if (!s->got_stream_info)
+-            return AVERROR_EXTERNAL;
++    if (!s->got_input_layout) {
++        ret = oh_encode_get_input_layout(avctx);
++        if (ret < 0)
++            return ret;
+     }
+ 
+     if (!frame->buf[0] && !s->eof_sent) {
+@@ -524,14 +532,20 @@ static int oh_encode_send_sw_frame(AVCodecContext *avctx, OHBufferQueueItem *inp
+                                  dst_linesizes);
+     if (ret < 0)
+         return ret;
++    if (ret > n) {
++        av_log(avctx, AV_LOG_ERROR,
++               "Input image size (%d) exceeds the buffer capacity (%d)\n",
++               ret, n);
++        return AVERROR_EXTERNAL;
++    }
++    n = ret;
+ 
+     av_image_copy2(dst, dst_linesizes, frame->data, frame->linesize,
+                    frame->format, frame->width, frame->height);
+     OH_AVCodecBufferAttr attr = {
+         .size = n,
+         .offset = 0,
+-        .pts = av_rescale_q(s->frame->pts, avctx->pkt_timebase,
+-                            AV_TIME_BASE_Q),
++        .pts = ff_oh_rescale_ts(s->frame->pts, avctx->time_base, AV_TIME_BASE_Q),
+         .flags = (s->frame->flags & AV_FRAME_FLAG_KEY)
+                  ? AVCODEC_BUFFER_FLAGS_SYNC_FRAME : 0,
+     };
