@@ -395,16 +395,32 @@ namespace MajdataPlay.Tests.Plugins.FFmpeg
             Assert.That(ReadAll(decoder).Count, Is.EqualTo(30));
         }
 
-        /// <summary>Checks that a missing MediaCodec decoder is reported while decoding continues in software.</summary>
-        [Test]
-        public void MediaCodecRequest_WithoutDecoder_FallsBackToSoftware()
+        /// <summary>Checks that a missing separate hardware decoder is reported while decoding continues in software without a surface.</summary>
+        /// <param name="device">The requested separate hardware decoder backend.</param>
+        /// <param name="missingDecoder">The FFmpeg decoder name that the build does not contain.</param>
+        [TestCase(AVHWDeviceType.AV_HWDEVICE_TYPE_MEDIACODEC, "mpeg4_mediacodec")]
+        [TestCase(AVHWDeviceType.AV_HWDEVICE_TYPE_OHCODEC, "mpeg4_ohcodec")]
+        public void SeparateDecoderRequest_WithoutDecoder_FallsBackToSoftware(AVHWDeviceType device, string missingDecoder)
         {
-            using var decoder = new FFmpegVideoDecoder(new DecoderOptions { HardwareDeviceType = AVHWDeviceType.AV_HWDEVICE_TYPE_MEDIACODEC });
+            bool sessionRequested = false;
+            using var decoder = new FFmpegVideoDecoder(new DecoderOptions
+            {
+                HardwareDeviceType = device,
+                KeepNativeFrames = true,
+                CreateHardwareSession = (_, _) =>
+                {
+                    sessionRequested = true;
+                    return null;
+                }
+            });
             decoder.Open(_clip, CancellationToken.None);
 
             Assert.That(decoder.HardwareDecoding, Is.False);
-            Assert.That(decoder.HardwareFallbackReason, Does.Contain("mpeg4_mediacodec"));
+            Assert.That(decoder.HardwareFallbackReason, Does.Contain(missingDecoder));
             Assert.That(decoder.DecoderName, Is.EqualTo("mpeg4"));
+            Assert.That(sessionRequested, Is.False);
+            Assert.That(decoder.LimitBufferedFrames(8), Is.EqualTo(8));
+            Assert.That(ReadAll(decoder).Count, Is.EqualTo(30));
         }
 
         /// <summary>Checks that the configured fallback backend is used when the preferred backend has no configuration.</summary>
@@ -428,6 +444,7 @@ namespace MajdataPlay.Tests.Plugins.FFmpeg
         /// <param name="device">The requested hardware backend.</param>
         [TestCase(AVHWDeviceType.AV_HWDEVICE_TYPE_NONE)]
         [TestCase(AVHWDeviceType.AV_HWDEVICE_TYPE_D3D11VA)]
+        [TestCase(AVHWDeviceType.AV_HWDEVICE_TYPE_OHCODEC)]
         public void StrictHardware_WithoutHardware_IsNotSupported(AVHWDeviceType device)
         {
             var decoder = new FFmpegVideoDecoder(new DecoderOptions

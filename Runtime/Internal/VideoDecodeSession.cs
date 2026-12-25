@@ -314,6 +314,7 @@ namespace MajdataPlay.FFmpeg.Internal
                 {
                     decoder.FrameDeadlineProvider = ReadFrameDeadline;
                     decoder.Open(_path, _cancel.Token);
+                    var capacity = decoder.LimitBufferedFrames(_capacity);
                     lock (_gate)
                     {
                         _info = new VideoInfo(decoder);
@@ -329,7 +330,7 @@ namespace MajdataPlay.FFmpeg.Internal
                         double seek;
                         lock (_gate)
                         {
-                            while (!_disposed && decodedRevision == _revision && (_eof || _frames.Count >= _capacity))
+                            while (!_disposed && decodedRevision == _revision && (_eof || _frames.Count >= capacity))
                             {
                                 if (!_eof && _playbackClock.Running && _frames.Peek().PresentationTime <= _playbackClock.Position)
                                 {
@@ -388,7 +389,7 @@ namespace MajdataPlay.FFmpeg.Internal
                                         while (!_disposed && revision == _revision)
                                         {
                                             DiscardSupersededFrames(frame);
-                                            if (_frames.Count < _capacity)
+                                            if (_frames.Count < capacity)
                                             {
                                                 _frames.Enqueue(frame);
                                                 frame = null;

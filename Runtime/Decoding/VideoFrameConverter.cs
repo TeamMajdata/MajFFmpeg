@@ -91,7 +91,7 @@ namespace MajdataPlay.FFmpeg.Internal
         /// <param name="maximumPixels">The maximum permitted number of pixels in the source frame.</param>
         /// <returns>A frame owned by the caller, with rotation and Unity's vertical flip applied to its CPU pixels.</returns>
         /// <exception cref="InvalidOperationException">FFmpeg fails to transfer, crop, configure, or convert the source frame.</exception>
-        /// <exception cref="NotSupportedException">Opaque MediaCodec output cannot be downloaded or the frame exceeds the configured allocation limit.</exception>
+        /// <exception cref="NotSupportedException">Opaque surface output cannot be downloaded or the frame exceeds the configured allocation limit.</exception>
         /// <exception cref="OutOfMemoryException">FFmpeg cannot allocate the download frame, pixel buffer, or staging frame.</exception>
         public DecodedVideoFrame Convert(AVFrame* source, double pts, double duration, double rotation, int maximumPixels)
         {
@@ -128,9 +128,9 @@ namespace MajdataPlay.FFmpeg.Internal
                 FFmpegVideoDecoder.Check(ffmpeg.av_frame_copy_props(_download, source), "Copy hardware frame properties");
                 source = _download;
             }
-            else if ((AVPixelFormat)source->format == AVPixelFormat.AV_PIX_FMT_MEDIACODEC)
+            else if (SeparateHardwareDecoder.Find((AVPixelFormat)source->format) is { } surfaceDecoder)
             {
-                throw new NotSupportedException("Opaque MediaCodec surface frames cannot be downloaded; reopen the hardware decoder in byte-buffer mode.");
+                throw new NotSupportedException("Opaque " + surfaceDecoder.Name + " surface frames cannot be downloaded; reopen the hardware decoder in byte-buffer mode.");
             }
 
             // Hardware frames can retain left/top crop metadata that the codec could not

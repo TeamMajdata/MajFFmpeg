@@ -209,21 +209,24 @@ namespace MajdataPlay.Tests.Plugins.FFmpeg
             }
         }
 
-        /// <summary>Checks that opaque MediaCodec surfaces are rejected because they cannot be downloaded.</summary>
-        [Test]
-        public void Convert_RejectsOpaqueMediaCodecFrames()
+        /// <summary>Checks that opaque decoder surfaces are rejected because they cannot be downloaded.</summary>
+        /// <param name="format">The opaque surface pixel format.</param>
+        /// <param name="backend">The backend name expected in the error.</param>
+        [TestCase(AVPixelFormat.AV_PIX_FMT_MEDIACODEC, "MediaCodec")]
+        [TestCase(AVPixelFormat.AV_PIX_FMT_OHCODEC, "OHCodec")]
+        public void Convert_RejectsOpaqueSurfaceFrames(AVPixelFormat format, string backend)
         {
             var source = ffmpeg.av_frame_alloc();
             try
             {
                 source->width = 4;
                 source->height = 4;
-                source->format = (int)AVPixelFormat.AV_PIX_FMT_MEDIACODEC;
+                source->format = (int)format;
                 using var converter = new VideoFrameConverter();
 
                 var error = Assert.Throws<NotSupportedException>(() => converter.Convert(source, 0, 0, 0, 1024));
 
-                Assert.That(error!.Message, Does.Contain("MediaCodec"));
+                Assert.That(error!.Message, Does.Contain(backend));
             }
             finally
             {

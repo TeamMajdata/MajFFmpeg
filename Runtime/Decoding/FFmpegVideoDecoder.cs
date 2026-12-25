@@ -63,6 +63,9 @@ namespace MajdataPlay.FFmpeg.Internal
         private AVPixelFormat _hardwarePixelFormat = AVPixelFormat.AV_PIX_FMT_NONE;
         /// <summary>Owns an optional surface decoding session.</summary>
         private IHardwareDecodeSession? _hardwareSession;
+        /// <summary>Drops skipped frames of a session whose decoder outputs are otherwise rendered on release, or null when a plain release drops them.</summary>
+        /// <remarks>Borrows the active <see cref="_hardwareSession"/>.</remarks>
+        private IHardwareFrameDiscarder? _hardwareFrameDiscarder;
         /// <summary>Owns optional GPU admission control, accessed only by the decoding worker.</summary>
         private IHardwareDecodeSynchronization? _hardwareSynchronization;
         /// <summary>Owns worker-side conversion into completed GPU surfaces that no longer enter the decoder context during presentation.</summary>
@@ -73,8 +76,10 @@ namespace MajdataPlay.FFmpeg.Internal
         private Action<IntPtr>? _releaseHardwareImage;
         /// <summary>Indicates that decoded pixels must use CPU upload instead of native sharing.</summary>
         private bool _cpuTransport;
-        /// <summary>Tracks MediaCodec hardware decoding even when output uses CPU byte buffers.</summary>
-        private bool _mediaCodecHardware;
+        /// <summary>Identifies the active separate hardware decoder, such as MediaCodec or OHCodec, even when output uses CPU byte buffers; otherwise null.</summary>
+        private SeparateHardwareDecoder? _separateDecoder;
+        /// <summary>Indicates that a packet without a timestamp reached a decoder that then reports invalid frame timestamps.</summary>
+        private bool _ignoreFrameTimestamps;
         /// <summary>Caches the last logged transfer description to avoid per-frame logging.</summary>
         private string? _lastReportedTransport;
         /// <summary>Caches the hardware device identity for subsequent decoded frames.</summary>
@@ -349,26 +354,28 @@ namespace MajdataPlay.FFmpeg.Internal
                         }
                     }
 
-                    bool mediaCodec = _options.HardwareDeviceType == AVHWDeviceType.AV_HWDEVICE_TYPE_MEDIACODEC;
-                    if (mediaCodec)
+                    // MediaCodec and OHCodec are distinct decoders, unlike VAAPI/D3D11 hwaccels.
+                    var separateDecoder = SeparateHardwareDecoder.Find(_options.HardwareDeviceType);
+                    bool selectedSeparateDecoder = false;
+                    if (separateDecoder != null)
                     {
-                        // MediaCodec is a distinct decoder, unlike VAAPI/D3D11 hwaccels.
-                        var name = stream->codecpar->codec_id == AVCodecID.AV_CODEC_ID_MPEG2VIDEO
-                            ? "mpeg2_mediacodec" : ffmpeg.avcodec_get_name(stream->codecpar->codec_id) + "_mediacodec";
-                        var androidCodec = ffmpeg.avcodec_find_decoder_by_name(name);
-                        if (androidCodec != null)
+                        var name = separateDecoder.GetDecoderName(stream->codecpar->codec_id, CodecName);
+                        var separateCodec = ffmpeg.avcodec_find_decoder_by_name(name);
+                        if (separateCodec != null)
                         {
-                            codec = androidCodec;
+                            codec = separateCodec;
+                            selectedSeparateDecoder = true;
                         }
                         else
                         {
+                            // Expected for codecs that the backend never supports, so this is not a warning.
                             HardwareFallbackReason = "This FFmpeg build has no " + name + " decoder.";
+                            FFmpegLog.LogInfo("[Decoder] " + HardwareFallbackReason);
                         }
                     }
 
                     AllocateCodec(codec, stream);
-                    bool selectedMediaCodec = mediaCodec && ffmpeg.PtrToStringUTF8(codec->name).EndsWith("_mediacodec", StringComparison.Ordinal);
-                    if (!mediaCodec || (selectedMediaCodec && !_cpuTransport))
+                    if (separateDecoder == null || (selectedSeparateDecoder && !_cpuTransport))
                     {
                         try
                         {
@@ -383,7 +390,7 @@ namespace MajdataPlay.FFmpeg.Internal
                         }
                     }
 
-                    if (_codec->hw_device_ctx == null && !selectedMediaCodec && TryNextHardwareBackend(HardwareFallbackReason))
+                    if (_codec->hw_device_ctx == null && !selectedSeparateDecoder && TryNextHardwareBackend(HardwareFallbackReason))
                     {
                         continue;
                     }
@@ -393,13 +400,14 @@ namespace MajdataPlay.FFmpeg.Internal
                         throw new NotSupportedException(HardwareFallbackReason ?? "A hardware decoding device is required.");
                     }
 
-                    bool mediaCodecCpu = selectedMediaCodec && _codec->hw_device_ctx == null && _options.AllowHardwareCpuUpload && !_options.RequireHardwareDecoding;
-                    if (mediaCodecCpu)
+                    bool separateDecoderCpu = selectedSeparateDecoder && _codec->hw_device_ctx == null
+                        && _options.AllowHardwareCpuUpload && !_options.RequireHardwareDecoding;
+                    if (separateDecoderCpu)
                     {
                         _cpuTransport = true;
                     }
 
-                    if (_codec->hw_device_ctx == null && !mediaCodecCpu)
+                    if (_codec->hw_device_ctx == null && !separateDecoderCpu)
                     {
                         var softwareCodec = FindSoftwareDecoder(defaultCodec);
                         if (codec != softwareCodec)
@@ -409,7 +417,7 @@ namespace MajdataPlay.FFmpeg.Internal
                             AllocateCodec(codec, stream);
                         }
 
-                        selectedMediaCodec = false;
+                        selectedSeparateDecoder = false;
                         HardwareDecoding = false;
                     }
 
@@ -417,11 +425,9 @@ namespace MajdataPlay.FFmpeg.Internal
                     int codecResult;
                     try
                     {
-                        // The JNI path explicitly filters software codecs. NDK create-by-MIME
-                        // may silently select a software decoder when no hardware codec exists.
-                        if (selectedMediaCodec && (_codec->hw_device_ctx != null || mediaCodecCpu))
+                        if (selectedSeparateDecoder && (_codec->hw_device_ctx != null || separateDecoderCpu))
                         {
-                            Check(ffmpeg.av_dict_set(&codecOptions, "ndk_codec", "0", 0), "Select hardware MediaCodec");
+                            RequireHardwareCodec(separateDecoder!, &codecOptions);
                         }
 
                         codecResult = ffmpeg.avcodec_open2(_codec, codec, &codecOptions);
@@ -446,17 +452,18 @@ namespace MajdataPlay.FFmpeg.Internal
                         continue;
                     }
 
-                    if (codecResult < 0 && selectedMediaCodec && _codec->hw_device_ctx != null && _options.AllowHardwareCpuUpload && !_options.RequireHardwareDecoding)
+                    if (codecResult < 0 && selectedSeparateDecoder && _codec->hw_device_ctx != null
+                        && _options.AllowHardwareCpuUpload && !_options.RequireHardwareDecoding)
                     {
-                        HardwareFallbackReason = "MediaCodec Surface open failed: " + ErrorText(codecResult);
+                        HardwareFallbackReason = separateDecoder!.Name + " Surface open failed: " + ErrorText(codecResult);
                         FFmpegLog.LogWarning("[Decoder] " + HardwareFallbackReason + "; retrying hardware byte-buffer output.");
                         ReleaseCodec();
                         AllocateCodec(codec, stream);
                         _cpuTransport = true;
-                        mediaCodecCpu = true;
+                        separateDecoderCpu = true;
                         try
                         {
-                            Check(ffmpeg.av_dict_set(&codecOptions, "ndk_codec", "0", 0), "Select hardware MediaCodec");
+                            RequireHardwareCodec(separateDecoder!, &codecOptions);
                             codecResult = ffmpeg.avcodec_open2(_codec, codec, &codecOptions);
                         }
                         finally
@@ -465,7 +472,7 @@ namespace MajdataPlay.FFmpeg.Internal
                         }
                     }
 
-                    if (codecResult < 0 && (_codec->hw_device_ctx != null || mediaCodecCpu) && !_options.RequireHardwareDecoding)
+                    if (codecResult < 0 && (_codec->hw_device_ctx != null || separateDecoderCpu) && !_options.RequireHardwareDecoding)
                     {
                         // Some codecs reject a hardware configuration at open instead of get_format.
                         HardwareFallbackReason = "Hardware decoder open failed: " + ErrorText(codecResult);
@@ -474,19 +481,21 @@ namespace MajdataPlay.FFmpeg.Internal
                         codec = FindSoftwareDecoder(defaultCodec);
                         AllocateCodec(codec, stream);
                         HardwareDecoding = false;
-                        selectedMediaCodec = false;
-                        mediaCodecCpu = false;
+                        selectedSeparateDecoder = false;
+                        separateDecoderCpu = false;
                         codecResult = ffmpeg.avcodec_open2(_codec, codec, null);
                     }
 
                     Check(codecResult, "Open video decoder");
                     UpdateThreadDiagnostics();
                     DecoderName = ffmpeg.PtrToStringUTF8(codec->name);
-                    _mediaCodecHardware = selectedMediaCodec && (mediaCodecCpu || _codec->hw_device_ctx != null);
-                    HardwareDecoding = _mediaCodecHardware || _codec->hw_device_ctx != null;
-                    if (_mediaCodecHardware)
+                    bool separateDecoderActive = selectedSeparateDecoder && (separateDecoderCpu || _codec->hw_device_ctx != null);
+                    _separateDecoder = separateDecoderActive ? separateDecoder : null;
+                    HardwareDecoding = _separateDecoder != null || _codec->hw_device_ctx != null;
+                    if (_separateDecoder != null)
                     {
-                        DecoderDevice = DescribeHardwareDevice(mediaCodecCpu ? "MediaCodec hardware byte-buffer output" : "MediaCodec hardware Surface output");
+                        DecoderDevice = DescribeHardwareDevice(_separateDecoder.Name
+                            + (separateDecoderCpu ? " hardware byte-buffer output" : " hardware Surface output"));
                     }
 
                     if (!HardwareDecoding)
@@ -621,6 +630,11 @@ namespace MajdataPlay.FFmpeg.Internal
 
                         var duration = _frame->duration > 0 ? _frame->duration * ffmpeg.av_q2d(_timeBase) : 1.0 / FrameRate;
                         var timestamp = _frame->best_effort_timestamp != ffmpeg.AV_NOPTS_VALUE ? _frame->best_effort_timestamp : _frame->pts;
+                        if (_ignoreFrameTimestamps)
+                        {
+                            timestamp = ffmpeg.AV_NOPTS_VALUE;
+                        }
+
                         var seconds = timestamp == ffmpeg.AV_NOPTS_VALUE ? _nextTimestamp : timestamp * ffmpeg.av_q2d(_timeBase);
                         if (!_originKnown && timestamp != ffmpeg.AV_NOPTS_VALUE)
                         {
@@ -670,6 +684,7 @@ namespace MajdataPlay.FFmpeg.Internal
                     }
                     finally
                     {
+                        DiscardSurfaceFrame(_frame);
                         ffmpeg.av_frame_unref(_frame);
                     }
                 }
@@ -692,6 +707,12 @@ namespace MajdataPlay.FFmpeg.Internal
 
                 if (_packetPending)
                 {
+                    if (_separateDecoder != null && !_separateDecoder.SupportsMissingTimestamps && _packet->pts == ffmpeg.AV_NOPTS_VALUE)
+                    {
+                        // Continue from the last known position with the frame durations until the next seek.
+                        _ignoreFrameTimestamps = true;
+                    }
+
                     using (FFmpegProfilerScope.Create(HardwareDecoding ? "FFmpeg.Decoder.Hardware.SendPacket" : "FFmpeg.Decoder.Software.SendPacket"))
                     {
                         result = ffmpeg.avcodec_send_packet(_codec, _packet);
@@ -871,6 +892,13 @@ namespace MajdataPlay.FFmpeg.Internal
         {
             SynchronizeHardwareDecoding(true);
             ReleaseSeekCandidate();
+            if (_hardwareFrameDiscarder != null)
+            {
+                // A flush invalidates the decoder output behind this frame, so return it first.
+                DiscardSurfaceFrame(_frame);
+                ffmpeg.av_frame_unref(_frame);
+            }
+
             ffmpeg.avcodec_flush_buffers(_codec);
             _hardwareSession?.Flush();
             ffmpeg.av_packet_unref(_packet);
@@ -880,6 +908,7 @@ namespace MajdataPlay.FFmpeg.Internal
             _draining = false;
             _ended = false;
             _nextTimestamp = seconds;
+            _ignoreFrameTimestamps = false;
             _bitRateTracker.Reset();
             _nextPacketTimestamp = seconds + _origin;
             _seekTarget = seconds;
@@ -1049,8 +1078,8 @@ namespace MajdataPlay.FFmpeg.Internal
             using var profile = FFmpegProfilerScope.Create("FFmpeg.Decoder.PreparePresentationFrame");
             var rotation = ReadFrameRotation(frame, RotationDegrees);
             UpdateDimensions(frame->width, frame->height, rotation);
-            var hardware = frame->hw_frames_ctx != null || ((AVPixelFormat)frame->format == AVPixelFormat.AV_PIX_FMT_MEDIACODEC && frame->data[3] != null);
-            HardwareDecoding = hardware || _mediaCodecHardware;
+            var hardware = frame->hw_frames_ctx != null || IsSurfaceFrame(frame);
+            HardwareDecoding = hardware || _separateDecoder != null;
             DecoderDevice = HardwareDecoding ? _hardwareDeviceDescription ?? DecoderDevice : "Software";
             if (_options.RequireHardwareDecoding && (!hardware || !_options.KeepNativeFrames))
             {
@@ -1061,12 +1090,13 @@ namespace MajdataPlay.FFmpeg.Internal
             {
                 var aspect = frame->sample_aspect_ratio;
                 DecodedVideoFrame result;
-                if (_hardwareSession != null && (AVPixelFormat)frame->format == AVPixelFormat.AV_PIX_FMT_MEDIACODEC)
+                var surfaceDecoder = SeparateHardwareDecoder.Find((AVPixelFormat)frame->format);
+                if (_hardwareSession != null && surfaceDecoder != null)
                 {
                     var image = _hardwareSession.CaptureFrame((IntPtr)frame);
                     if (image == IntPtr.Zero)
                     {
-                        throw new NotSupportedException("MediaCodec did not return a shareable Android hardware image.");
+                        throw new NotSupportedException(surfaceDecoder.Name + " did not return a shareable " + surfaceDecoder.PlatformName + " hardware image.");
                     }
 
                     try
@@ -1240,6 +1270,7 @@ namespace MajdataPlay.FFmpeg.Internal
                 throw new OutOfMemoryException("Cannot retain video endpoint frame.");
             }
 
+            DiscardSurfaceFrame(_seekCandidate);
             ffmpeg.av_frame_unref(_seekCandidate);
             ffmpeg.av_frame_move_ref(_seekCandidate, _frame);
             _seekCandidateTime = seconds;
@@ -1254,8 +1285,50 @@ namespace MajdataPlay.FFmpeg.Internal
             _seekCandidate = null;
             if (candidate != null)
             {
+                DiscardSurfaceFrame(candidate);
                 ffmpeg.av_frame_free(&candidate);
             }
+        }
+
+        /// <summary>Limits presentation buffering so that images waiting for the GPU cannot starve the active decoder of output buffers.</summary>
+        /// <param name="requestedFrames">The positive number of frames that the caller wants to buffer.</param>
+        /// <returns>The requested number, reduced for native frames of a decoder with few output buffers.</returns>
+        internal int LimitBufferedFrames(int requestedFrames)
+        {
+            if (_separateDecoder == null || _cpuTransport)
+            {
+                return requestedFrames;
+            }
+
+            return Math.Min(requestedFrames, _separateDecoder.MaximumBufferedSurfaceFrames);
+        }
+
+        /// <summary>Tells the surface session to drop a decoder output that is about to be released without having been captured.</summary>
+        /// <param name="frame">The borrowed frame container that the caller unreferences next. Empty, captured, and CPU frames are ignored.</param>
+        /// <remarks>Has no effect for sessions whose unrendered outputs are dropped by a plain release.</remarks>
+        private void DiscardSurfaceFrame(AVFrame* frame)
+        {
+            if (_hardwareFrameDiscarder != null && IsSurfaceFrame(frame))
+            {
+                _hardwareFrameDiscarder.DiscardFrame((IntPtr)frame);
+            }
+        }
+
+        /// <summary>Checks whether a frame holds an opaque decoder output that can only be rendered to the session's surface.</summary>
+        /// <param name="frame">The borrowed frame to inspect.</param>
+        /// <returns>True for a surface frame of a separate hardware decoder; otherwise false.</returns>
+        private static bool IsSurfaceFrame(AVFrame* frame)
+        {
+            return SeparateHardwareDecoder.Find((AVPixelFormat)frame->format) != null && frame->data[3] != null;
+        }
+
+        /// <summary>Restricts a separate hardware decoder to hardware codecs, so that a failure reaches FFmpeg's software decoder.</summary>
+        /// <param name="decoder">The backend of the decoder that is about to be opened.</param>
+        /// <param name="options">The codec options to extend. The caller owns and frees the dictionary.</param>
+        /// <exception cref="InvalidOperationException">FFmpeg cannot store the option.</exception>
+        private static void RequireHardwareCodec(SeparateHardwareDecoder decoder, AVDictionary** options)
+        {
+            Check(ffmpeg.av_dict_set(options, decoder.HardwareOnlyOption, "0", 0), "Select hardware " + decoder.Name);
         }
 
         /// <summary>Attaches a compatible hardware device and pixel-format callback to the current codec context.</summary>
@@ -1307,6 +1380,7 @@ namespace MajdataPlay.FFmpeg.Internal
                         suppliedDevice = true;
                         _hardwareSession = _options.CreateHardwareSession(_codec->width, _codec->height);
                         _releaseHardwareImage = _hardwareSession == null ? null : _hardwareSession.ReleaseImage;
+                        _hardwareFrameDiscarder = _hardwareSession as IHardwareFrameDiscarder;
                         device = _hardwareSession == null ? null : (AVBufferRef*)_hardwareSession.AcquireDevice();
                         if (device != null)
                         {
@@ -1375,7 +1449,7 @@ namespace MajdataPlay.FFmpeg.Internal
                     }
 
                     if (!canCreateNativeDevice && (_options.RequireHardwareDecoding || !_options.AllowHardwareCpuUpload
-                        || _options.HardwareDeviceType == AVHWDeviceType.AV_HWDEVICE_TYPE_MEDIACODEC))
+                        || SeparateHardwareDecoder.Find(_options.HardwareDeviceType) != null))
                     {
                         HardwareFallbackReason ??= "A compatible native hardware device was not supplied.";
                         FFmpegLog.LogWarning("[Decoder] " + HardwareFallbackReason);
@@ -1625,12 +1699,14 @@ namespace MajdataPlay.FFmpeg.Internal
 
             _hardwareSession?.Dispose();
             _hardwareSession = null;
+            _hardwareFrameDiscarder = null;
             _releaseHardwareImage = null;
             _hardwareSynchronization?.Dispose();
             _hardwareSynchronization = null;
             _hardwareFrameMapper?.Dispose();
             _hardwareFrameMapper = null;
             _pendingHardwarePackets = 0;
+            _ignoreFrameTimestamps = false;
             // The codec owned the independent device.
             _activeHardwareGpu = null;
         }
@@ -1702,7 +1778,7 @@ namespace MajdataPlay.FFmpeg.Internal
             _hardwarePixelFormat = AVPixelFormat.AV_PIX_FMT_NONE;
             _hardwareDeviceDescription = null;
             _cpuTransport = true;
-            _mediaCodecHardware = false;
+            _separateDecoder = null;
             _draining = false;
             _ended = false;
             while (HasNextHardwareGpu)
@@ -1772,7 +1848,7 @@ namespace MajdataPlay.FFmpeg.Internal
             _hardwarePixelFormat = AVPixelFormat.AV_PIX_FMT_NONE;
             _hardwareDeviceDescription = null;
             _cpuTransport = true;
-            _mediaCodecHardware = false;
+            _separateDecoder = null;
             _draining = false;
             _ended = false;
             AllocateCodec(codec, stream);
@@ -2153,6 +2229,7 @@ namespace MajdataPlay.FFmpeg.Internal
             var frame = _frame;
             if (frame != null)
             {
+                DiscardSurfaceFrame(frame);
                 ffmpeg.av_frame_free(&frame);
             }
 
